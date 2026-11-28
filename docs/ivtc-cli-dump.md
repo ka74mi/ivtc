@@ -17,6 +17,8 @@ ffmpeg -ss <開始> -t <長さ> -i in.ts -an -fps_mode passthrough -pix_fmt nv12
 - 標準入力からフレームを最後まで読み、標準出力へ CSV を書く。処理したフレーム数は標準エラー出力へ出す。
 - 1920x1080 の NV12 は 1 フレームが約 3.1MB で、1 話分 (約 24 分) は約 130GB になる。ファイルへ書き出さずパイプで渡し、`-ss` と `-t` で区間を切り出す。
 - `-fps_mode passthrough` は、ffmpeg がフレームを複製・削除しないようにするために付ける。
+- TS に同じ時刻のフレームが含まれると、`[rawvideo] Application provided invalid, non monotonically increasing dts` の警告が出ることがある。ffmpeg 6.1.1 で同じ PTS のフレームを rawvideo のパイプへ `-fps_mode passthrough` で流す合成テストでは、同じメッセージが出ても全フレームが出力された [確定]。お使いの版で欠落がないかは、`ffprobe -v error -select_streams v:0 -read_intervals <開始>%+<長さ> -show_entries frame=pts_time,repeat_pict -of csv in.ts` のフレーム数と CSV の行数を比べて確かめる (区間の端は数フレームずれることがある)。
+- `-fps_mode drop` は 2023-12 の ffmpeg-devel のパッチで非推奨になっているため、使わない。
 - [未確認] 放送の TS にリピートフィールドフラグが含まれる場合に、ffmpeg のデコードで得られるフレーム数と、MPC-HC (LAV Video) が DMO に渡すフレーム数が一致するかは確認していない。
 
 ### 出力する列
@@ -47,7 +49,7 @@ ffmpeg -ss <開始> -t <長さ> -i in.ts -an -fps_mode passthrough -pix_fmt nv12
   - 1 つの窓の反転数は 0〜2 で、縞のある画素は 2 になりやすい。
 - `comb_*_mean` は、全窓の反転数の合計を画素数 (幅×高さ) で割った値で、通常 0〜2 に収まる。
 - `comb_*_max` は、フレームを 16 画素×32 行 (フィールドの 16 行) のブロックに分け、ブロックごとの反転数の合計を 512 (16×32) で割った値の最大。ブロックの位置は窓の開始行で決める。端のブロックは、画素数が足りなくても 512 で割る。
-- [仮説] この指標は VapourSynth 版の `combMode=0` (符号反転 PCC) と同系統だが、閾値や正規化が同じかは確認していない。c / p / n の組み方は TFM と同じと理解しているが、実動画で確認する [未確認]。
+- [仮説] この指標は VapourSynth 版の `combMode=0` (符号反転 PCC) と同系統だが、閾値や正規化が同じかは確認していない。c と p の組み方は、OP と ED の 2 区間で I のフレームが p で直ることを確認した (`docs/op-ed-feature-analysis.md`)。TFM と同じかは [未確認]。n は使わなくても足りた。
 - 黒帯などの除外はしない。画像全体を対象にする。
 
 ### 既知の制約
