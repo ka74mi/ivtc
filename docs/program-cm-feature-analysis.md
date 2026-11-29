@@ -90,8 +90,7 @@
 - 1 つ目の記録では、frame 12 が frame 11 と完全に同じフレームで、frame 13 が別の CM に入る SC だった。この複製が、3:2 の通常の重複か、再ロックの間の保持かは区別できない [未確認]。
 - [報告] 本編から CM が 3:2 のままの境界でも、madVR は一瞬だけ unknown cadence を表示することがある。別素材の CM に変わるため、当然の挙動だと考えている。
 - [報告] CM には 3:2 のものも 2:2 のものもある。
-- 公開されている手がかりは、2012〜2014 年の doom9 のフォーラムの書き込みと、madVR の変更履歴の抜粋だけで、新しい情報ではない。ユーザー報告に、cadence が unknown のときにカクつくという書き込みがある (`forum.doom9.org/showthread.php?p=1548714`)。変更履歴には「faster detection of cadence changes」「more robust against compression artifacts」の記載がある。
-- [仮説] madVR は、unknown cadence の間、縞を出さずに、カクつきを許している。
+- 公開されている手がかりは、2012〜2014 年の doom9 のフォーラムの書き込みと、madVR の変更履歴の抜粋だけで、新しい情報ではない。変更履歴には「faster detection of cadence changes」「more robust against compression artifacts」の記載がある。
 
 ### 設計への示唆
 
