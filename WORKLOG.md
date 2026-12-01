@@ -73,5 +73,5 @@
   - 本編と CM 境界の解析結果と、madVR の観察。
 - `docs/still-scene-and-cm-boundary-analysis.md`
   - 静止画・口パク・スクロールを含む区間と、本編 (3:2) と CM (2:2) の境界の解析結果。
-- `scripts/analyze_cadence.py`、`scripts/analyze_still_scene.py`
-  - 上の 2 つの解析結果を再現するスクリプト。使った CSV は `docs/data/` にある。
+- `scripts/analyze_cadence.py`、`scripts/analyze_still_scene.py`、`scripts/analyze_op_ed.py`
+  - `docs/` の 3 つの解析結果を再現するスクリプト。使った CSV は `docs/data/` にある。
