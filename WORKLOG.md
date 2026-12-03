@@ -1,6 +1,6 @@
 # WORKLOG
 
-最終更新: 2026-12-02、記法: [確定] はログ・ソース・テストで確認済み、[報告] はユーザー報告、[仮説] は未検証の推測、[未確認] は未調査事項
+最終更新: 2026-12-04、記法: [確定] はログ・ソース・テストで確認済み、[報告] はユーザー報告、[仮説] は未検証の推測、[未確認] は未調査事項
 
 ## 1. 目的と方針
 - 既存の VapourSynth C++ 版 IVTC (日本の地上波アニメ向け、24p 間引き + Weave) を、VapourSynth 非依存の Rust 製 DirectShow DMO として作り直す。再生プレイヤーは MPC-HC とする。
@@ -14,7 +14,7 @@
 - 最新の修正版は `https://github.com/ka74mi/ivtc` を clone して取得する。
 
 ## 3. 構成 (ワークスペース)
-- `crates/ivtc-core`: 純 Rust、DirectShow 非依存のコア ライブラリ。`nv12`、`video_info`、`delay_queue`、`passthrough`、`features` (縞量と差分の特徴量) を実装済み。
+- `crates/ivtc-core`: 純 Rust、DirectShow 非依存のコア ライブラリ。`nv12`、`video_info`、`delay_queue`、`passthrough`、`features` (縞量と差分の特徴量)、`synth` (3:2・2:2 の疑似データ生成器)、`eval` (判定結果の評価器)、`decision` (判定結果の型と何もしないベースライン)、`features_csv` (ivtc-cli dump の CSV の読み込み) を実装済み。
 - `crates/ivtc-dmo` (cdylib): COM の手書き実装 (`IMediaObject`)、レジストリ登録 (`DMORegister`、`VIDEO_EFFECT` カテゴリ、NV12 入出力)、トレース機能を含む DMO 本体。CLSID は `{D4B4B989-6B2A-4D0C-8C47-5D3F5CA5A7A1}`。
 - `crates/ivtc-cli`: 解析用 CLI。`dump` サブコマンドが NV12 の raw を標準入力から読み、フレームごとの特徴量を CSV で出力する。仕様は `docs/ivtc-cli-dump.md`。IVTC の判定は含まない。
 - `crates/xtask`: ビルド・登録・トレース制御用のタスク ランナー。サブコマンドは `build`、`register`、`unregister`、`reinstall`、`check`、`trace-on [path|debug]`、`trace-off`。
@@ -32,12 +32,14 @@
   - [未確認] 民放連技術規準 T031 と T035 に、映像の cadence の記載があるか (`docs/ivtc-design-options.md` の前提)。
   - 間引きで位相の予測をどう使うか (重複の証拠のみ、位相の予測の併用、窓付きの系列推定の利用) が未決。
   - 出力タイムスタンプの方式 (入力時刻の保持、24000/1001 への付け直し) が未決で、EVR での表示は [未確認]。
-  - [報告] OP / ED の入りでケイデンスが変わるソースは稀で、サンプルが少ない。[仮説] 通常のソースを任意の位相でつなぐ疑似データで補う案がある。
+  - [報告] OP / ED の入りでケイデンスが変わるソースは稀で、サンプルが少ない。[確定] 任意の位相・SC をつなぐ疑似データ生成器と評価器を実装した (`docs/synthetic-evaluation.md`)。実動画のサンプルが少ない問題は残る。
+  - 評価指標の合格基準 (数値目標) が未決。
 
 ## 5. 次のステップ
-1. 現状を再確認する。完了の判断基準は、ユーザーと現状の認識が合い、次に進める作業の指示が出ていること。
-2. 実動画の解析結果から設計を確定し、`docs/ivtc-design-options.md` に反映する。完了の判断基準は、未決事項 (位相推定の方式、出力タイムスタンプ、間引きの上限) に結論が出ていること。サンプルを積み重ねている間は着手せず、ユーザーの指示を待つ。
-3. 確定した設計で `ivtc-core` に IVTC を実装する。
+1. 評価指標の合格基準を決める。完了の判断基準は、`docs/synthetic-evaluation.md` に各指標の目標値が書かれ、何もしないベースラインとの差が示されていること。ユーザーと相談して決める。
+2. 固定位相の間引き試作を DMO に入れる。入力 5 枚に 1 枚を固定の位相で落とし、出力タイムスタンプの方式 (入力時刻の保持、24000/1001 への付け直し) を MPC-HC の実機で比べる。あわせて、出力メディアタイプにプログレッシブとフレームレートを宣言する処理と、入力からフィールド順を得る方法を決める。完了の判断基準は、方式ごとの再生結果 (A/V 同期、表示の滑らかさ) が `docs/` に記録されていること。
+3. 実動画の解析結果から設計を確定し、`docs/ivtc-design-options.md` に反映する。完了の判断基準は、未決事項 (位相推定の方式、出力タイムスタンプ、間引きの上限) に結論が出ていること。サンプルを積み重ねている間は着手せず、ユーザーの指示を待つ。
+4. 確定した設計で `ivtc-core` に IVTC (位相推定・weave の選択・間引き) を実装し、疑似データで採点する。
 
 ## 6. 参考資料
 
@@ -61,5 +63,7 @@
   - 静止画・口パク・スクロールを含む区間と、本編 (3:2) と CM (2:2) の境界の解析結果。
 - `docs/cm-break-phase-analysis.md`
   - 本編 → CM 7 本 → 本編を 1 本で通した CSV の解析結果 (CM 枠の前後の位相)。
+- `docs/synthetic-evaluation.md`
+  - 疑似データ生成器と評価器の仕様、評価指標の定義、限界。
 - `scripts/analyze_cadence.py`、`scripts/analyze_still_scene.py`、`scripts/analyze_op_ed.py`、`scripts/analyze_cm_break.py`
   - `docs/` の 4 つの解析結果を再現するスクリプト。使った CSV は `docs/data/` にある。

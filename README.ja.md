@@ -4,7 +4,7 @@
 現在は **ステージ1: NV12→NV12 のパススルー**(IVTC本体は未移植)。
 
 ## 構成
-- `crates/ivtc-core` : DirectShow非依存のコア(NV12、format block解析、遅延キュー)。`cargo test` はどのOSでも通る
+- `crates/ivtc-core` : DirectShow非依存のコア(NV12、format block解析、遅延キュー、特徴量、疑似データ生成と評価。詳細は `docs/synthetic-evaluation.md`)。`cargo test` はどのOSでも通る
 - `crates/ivtc-dmo` : DMO本体(cdylib)。COM/IMediaObject/登録だけを持つ薄い層
 - `crates/ivtc-cli` : 解析用CLI(`dump`: フレームごとの特徴量を CSV で出力する。詳細は `docs/ivtc-cli-dump.md`)
 - `crates/xtask`    : `cargo xtask ...`
