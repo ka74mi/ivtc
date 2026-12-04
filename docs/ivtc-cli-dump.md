@@ -17,7 +17,7 @@ ffmpeg -ss <開始> -t <長さ> -i in.ts -an -fps_mode passthrough -pix_fmt nv12
 - 標準入力からフレームを最後まで読み、標準出力へ CSV を書く。処理したフレーム数は標準エラー出力へ出す。
 - 1920x1080 の NV12 は 1 フレームが約 3.1MB で、1 話分 (約 24 分) は約 130GB になる。ファイルへ書き出さずパイプで渡し、`-ss` と `-t` で区間を切り出す。
 - `-fps_mode passthrough` は、ffmpeg がフレームを複製・削除しないようにするために付ける。
-- TS に同じ時刻のフレームが含まれると、`[rawvideo] Application provided invalid, non monotonically increasing dts` の警告が出ることがある。ffmpeg 6.1.1 で同じ PTS のフレームを rawvideo のパイプへ `-fps_mode passthrough` で流す合成テストでは、同じメッセージが出ても全フレームが出力された [確定]。お使いの版で欠落がないかは、`ffprobe -v error -select_streams v:0 -read_intervals <開始>%+<長さ> -show_entries frame=pts_time,repeat_pict -of csv in.ts` のフレーム数と CSV の行数を比べて確かめる (区間の端は数フレームずれることがある)。
+- TS に同じ時刻のフレームが含まれると、`[rawvideo] Application provided invalid, non monotonically increasing dts` の警告が出ることがある。ffmpeg 6.1.1 で同じ PTS のフレームを rawvideo のパイプへ `-fps_mode passthrough` で流す合成テストでは、同じメッセージが出ても全フレームが出力された [確定]。ffmpeg n8.1.3 (Windows) でも、`scripts/make_test_video.py` で作った映像 (1382 フレーム) では、CSV が 1382 行になり欠落はなかった [確定] (この映像に限る。`docs/mixed-cadence-test-video-v2.md`)。お使いの版で欠落がないかは、`ffprobe -v error -select_streams v:0 -read_intervals <開始>%+<長さ> -show_entries frame=pts_time,repeat_pict -of csv in.ts` のフレーム数と CSV の行数を比べて確かめる (区間の端は数フレームずれることがある)。
 - `-fps_mode drop` は 2023-12 の ffmpeg-devel のパッチで非推奨になっているため、使わない。
 - [未確認] 放送の TS にリピートフィールドフラグが含まれる場合に、ffmpeg のデコードで得られるフレーム数と、MPC-HC (LAV Video) が DMO に渡すフレーム数が一致するかは確認していない。
 
