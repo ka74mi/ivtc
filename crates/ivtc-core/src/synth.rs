@@ -167,6 +167,43 @@ fn render(
     data
 }
 
+fn validate_phases(script: &[Segment]) -> Result<(), SynthError> {
+    let invalid_phase = script
+        .iter()
+        .any(|s| matches!(s.cadence, Cadence::ThreeTwo { phase } if phase >= CADENCE_PERIOD));
+    if invalid_phase {
+        return Err(SynthError::InvalidPhase);
+    }
+    Ok(())
+}
+
+pub fn truth(script: &[Segment]) -> Result<Vec<FrameTruth>, SynthError> {
+    validate_phases(script)?;
+
+    let mut frames: Vec<FrameTruth> = Vec::new();
+    let mut last_first: Option<FieldId> = None;
+    for (index, segment) in script.iter().enumerate() {
+        let mut prev_second: Option<FieldId> = None;
+        for k in 0..segment.frames {
+            let (first_offset, second_offset, phase, weave) = locate(segment.cadence, k);
+            let first = field_id(segment, first_offset);
+            let second = field_id(segment, second_offset);
+            frames.push(FrameTruth {
+                segment: index,
+                first,
+                second,
+                phase,
+                weave,
+                orphan: weave == Weave::Previous && prev_second != Some(first),
+                expected_drop: last_first == Some(first),
+            });
+            prev_second = Some(second);
+            last_first = Some(first);
+        }
+    }
+    Ok(frames)
+}
+
 pub fn generate(
     layout: &Nv12Layout,
     order: FieldOrder,
@@ -175,41 +212,18 @@ pub fn generate(
     if layout.width < MIN_DIMENSION || layout.height < MIN_DIMENSION {
         return Err(SynthError::PictureTooSmall);
     }
-    let invalid_phase = script
-        .iter()
-        .any(|s| matches!(s.cadence, Cadence::ThreeTwo { phase } if phase >= CADENCE_PERIOD));
-    if invalid_phase {
-        return Err(SynthError::InvalidPhase);
-    }
-
-    let mut frames: Vec<SynthFrame> = Vec::new();
-    let mut last_first: Option<FieldId> = None;
-    for (index, segment) in script.iter().enumerate() {
-        let speed = match segment.motion {
-            Motion::Still => 0,
-            Motion::Pan { speed } => speed,
-        };
-        let mut prev_second: Option<FieldId> = None;
-        for k in 0..segment.frames {
-            let (first_offset, second_offset, phase, weave) = locate(segment.cadence, k);
-            let first = field_id(segment, first_offset);
-            let second = field_id(segment, second_offset);
-            let truth = FrameTruth {
-                segment: index,
-                first,
-                second,
-                phase,
-                weave,
-                orphan: weave == Weave::Previous && prev_second != Some(first),
-                expected_drop: last_first == Some(first),
+    let frames = truth(script)?
+        .into_iter()
+        .map(|truth| {
+            let speed = match script[truth.segment].motion {
+                Motion::Still => 0,
+                Motion::Pan { speed } => speed,
             };
-            frames.push(SynthFrame {
-                data: render(layout, order, speed, first, second),
+            SynthFrame {
+                data: render(layout, order, speed, truth.first, truth.second),
                 truth,
-            });
-            prev_second = Some(second);
-            last_first = Some(first);
-        }
-    }
+            }
+        })
+        .collect();
     Ok(frames)
 }
