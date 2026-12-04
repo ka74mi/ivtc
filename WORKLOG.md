@@ -24,8 +24,8 @@
 
 ## 4. 現在進行中の作業
 - 目的: IVTC ロジックの設計を、実動画の解析結果を踏まえて確定する。現在は、解析用のサンプルを積み重ねる段階で、[報告] 設計の確定の議論は、サンプルが全然足りないため、ユーザーの指示があるまで始めない。
-- 対象: `docs/prior-art-survey.md` (先行研究の調査結果)、`docs/ivtc-design-options.md` (設計候補の比較と未決事項)、`docs/ivtc-cli-dump.md` (特徴量ダンプの仕様)、`docs/op-ed-feature-analysis.md` (OP / ED の解析結果)、`docs/program-cm-feature-analysis.md` (本編と CM 境界の解析結果)、`docs/still-scene-and-cm-boundary-analysis.md` (静止画と CM (2:2) の境界の解析結果)、`docs/cm-break-phase-analysis.md` (本編 → CM 7 本 → 本編を通した解析結果)、`docs/synthetic-evaluation.md` (疑似データ生成器と評価器の仕様)、`docs/mixed-cadence-test-video.md` (3:2 と 2:2 を混在させた試作映像の正解表と確認結果)。
-- 進捗: [確定] 論文・特許の調査と設計候補の比較をドキュメントにまとめた。特徴量ダンプ用の `ivtc-cli dump` を実装し、OP と ED の 2 区間 (65 フレーム) と、本編 2 区間、CM 境界 2 区間 (各 600 フレーム) に加えて、静止画・口パク・スクロールを含む区間と、本編と CM (2:2) の境界の CSV 4 本を解析した。weave の向きは c と p の縞量の相対比較で決まり (絶対閾値には余裕がない)、位相は同じ番組の中で、静止画や SC を挟んでも一定だった。位相が絞れるまでは、横スクロールで SC から 3〜5 フレーム、口パクで 13〜26 フレームかかった。本編 → CM 7 本 → 本編を 1 本で通した CSV (4185 フレーム) では、CM 枠の前後で同じ番組の位相が 1 つずれた (r=2 から r=3、1 例のみ)。位相の推定が必要なのは間引きだけになる可能性がある [仮説]。[確定] ユーザーが ffmpeg で作った 3:2 / 2:2 の混在映像 (6 区間、1022 フレーム) を解析し、位相のずれと SC の有無が作り方どおりに出ることを確認した (`docs/mixed-cadence-test-video.md`、CSV は `docs/data/mixed-cadence.csv`)。
+- 対象: `docs/prior-art-survey.md` (先行研究の調査結果)、`docs/ivtc-design-options.md` (設計候補の比較と未決事項)、`docs/ivtc-cli-dump.md` (特徴量ダンプの仕様)、`docs/op-ed-feature-analysis.md` (OP / ED の解析結果)、`docs/program-cm-feature-analysis.md` (本編と CM 境界の解析結果)、`docs/still-scene-and-cm-boundary-analysis.md` (静止画と CM (2:2) の境界の解析結果)、`docs/cm-break-phase-analysis.md` (本編 → CM 7 本 → 本編を通した解析結果)、`docs/synthetic-evaluation.md` (疑似データ生成器と評価器の仕様)、`docs/mixed-cadence-test-video.md` (3:2 と 2:2 を混在させた試作映像の正解表と確認結果)、`docs/mixed-cadence-test-video-v2.md` (試作映像のスクリプト版 v2 の仕様と確認結果)。
+- 進捗: [確定] 論文・特許の調査と設計候補の比較をドキュメントにまとめた。特徴量ダンプ用の `ivtc-cli dump` を実装し、OP と ED の 2 区間 (65 フレーム) と、本編 2 区間、CM 境界 2 区間 (各 600 フレーム) に加えて、静止画・口パク・スクロールを含む区間と、本編と CM (2:2) の境界の CSV 4 本を解析した。weave の向きは c と p の縞量の相対比較で決まり (絶対閾値には余裕がない)、位相は同じ番組の中で、静止画や SC を挟んでも一定だった。位相が絞れるまでは、横スクロールで SC から 3〜5 フレーム、口パクで 13〜26 フレームかかった。本編 → CM 7 本 → 本編を 1 本で通した CSV (4185 フレーム) では、CM 枠の前後で同じ番組の位相が 1 つずれた (r=2 から r=3、1 例のみ)。位相の推定が必要なのは間引きだけになる可能性がある [仮説]。[確定] ユーザーが ffmpeg で作った 3:2 / 2:2 の混在映像 (6 区間、1022 フレーム) を解析し、位相のずれと SC の有無が作り方どおりに出ることを確認した (`docs/mixed-cadence-test-video.md`、CSV は `docs/data/mixed-cadence.csv`)。[確定] その改良版として `scripts/make_test_video.py` を作り、SC あり / なしと位相ずれあり / なしの全組み合わせ、強い動き、静止区間を含む 1382 フレームの映像 (v2) を生成できるようにした。ユーザー環境 (ffmpeg n8.1.3) の CSV が正解表と全項目で一致した (`docs/mixed-cadence-test-video-v2.md`、CSV は `docs/data/mixed-cadence-v2.csv`)。試作映像は 73MB ほどになりリポジトリに置かないため、スクリプトから再生成する方針で、`.m2ts` と `.truth.json` は `.gitignore` に入れた。
 - 未解決事項:
   - [確定] CM 枠の前後で、同じ番組の位相は、1 例で違った。[未確認] 他の番組、他の CM 枠でも違うのか、同じになる場合があるのか。違う理由も [未確認]。
   - [未確認] SC を伴わず、静止からゆっくり動き出す区間で、位相が絞れるまでのフレーム数。
@@ -34,10 +34,10 @@
   - 出力タイムスタンプの方式 (入力時刻の保持、24000/1001 への付け直し) が未決で、EVR での表示は [未確認]。
   - [報告] OP / ED の入りでケイデンスが変わるソースは稀で、サンプルが少ない。[確定] 任意の位相・SC をつなぐ疑似データ生成器と評価器を実装した (`docs/synthetic-evaluation.md`)。実動画のサンプルが少ない問題は残る。
   - 評価指標の合格基準 (数値目標) が未決。
-  - 試作映像には、「位相ずれあり、SC なし」と「位相が同じで SC あり」の境目と、静止区間と、動きの強い版がない (`docs/mixed-cadence-test-video.md` の限界)。
+  - [未確認] 静止から「ゆっくり」動き出す区間、2:2 の静止区間、実アニメの絵柄・ノイズ・フェードを含む映像は、試作映像 v2 にもない (`docs/mixed-cadence-test-video-v2.md` の限界)。
 
 ## 5. 次のステップ
-1. 試作映像の CSV (`docs/data/mixed-cadence.csv`) を、台本から作った正解で採点する。`ivtc-core` に、画像を作らず台本から `FrameTruth` だけを作る関数と、CSV の特徴量と正解を突き合わせる経路を足し、何もしないベースラインを採点して物差しとして動くことを示す。完了の判断基準は、`evaluate` の結果が `docs/` に記録されていること。
+1. 試作映像 v2 の CSV (`docs/data/mixed-cadence-v2.csv`) を、台本から作った正解で採点する。台本は `docs/mixed-cadence-test-video-v2.md` の台本対応 (10 区間) を使う。`ivtc-core` に、画像を作らず台本から `FrameTruth` だけを作る関数と、CSV の特徴量と正解を突き合わせる経路を足し、何もしないベースラインを採点して物差しとして動くことを示す。完了の判断基準は、`evaluate` の結果が `docs/` に記録されていること。
 2. 評価指標の合格基準を決める。完了の判断基準は、`docs/synthetic-evaluation.md` に各指標の目標値が書かれ、何もしないベースラインとの差が示されていること。ユーザーと相談して決める。
 3. 固定位相の間引き試作を DMO に入れる。入力 5 枚に 1 枚を固定の位相で落とし、出力タイムスタンプの方式 (入力時刻の保持、24000/1001 への付け直し) を MPC-HC の実機で比べる。あわせて、出力メディアタイプにプログレッシブとフレームレートを宣言する処理と、入力からフィールド順を得る方法を決める。完了の判断基準は、方式ごとの再生結果 (A/V 同期、表示の滑らかさ) が `docs/` に記録されていること。
 4. 実動画の解析結果から設計を確定し、`docs/ivtc-design-options.md` に反映する。完了の判断基準は、未決事項 (位相推定の方式、出力タイムスタンプ、間引きの上限) に結論が出ていること。サンプルを積み重ねている間は着手せず、ユーザーの指示を待つ。
@@ -67,7 +67,11 @@
   - 本編 → CM 7 本 → 本編を 1 本で通した CSV の解析結果 (CM 枠の前後の位相)。
 - `docs/synthetic-evaluation.md`
   - 疑似データ生成器と評価器の仕様、評価指標の定義、限界。
+- `docs/mixed-cadence-test-video-v2.md`
+  - 試作映像のスクリプト版 (v2) の仕様、区間ごとの正解表、確認結果、ffmpeg の版による差、限界。
 - `docs/mixed-cadence-test-video.md`
   - 3:2 と 2:2 を混在させた試作映像の作り方、区間ごとの正解表、確認結果と限界。
+- `scripts/make_test_video.py`、`scripts/analyze_test_video.py`
+  - 試作映像 v2 を作るスクリプトと、その CSV を正解表と照合するスクリプト (正解表は `make_test_video.py` の `plan()`)。
 - `scripts/analyze_cadence.py`、`scripts/analyze_still_scene.py`、`scripts/analyze_op_ed.py`、`scripts/analyze_cm_break.py`、`scripts/analyze_mixed_cadence.py`
   - `docs/` の 5 つの解析結果を再現するスクリプト。使った CSV は `docs/data/` にある。

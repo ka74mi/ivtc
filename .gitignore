@@ -6,3 +6,7 @@
 **/*.ilk
 **/*.exp
 **/*.lib
+*.m2ts
+*.truth.json
+__pycache__/
+*.pyc
