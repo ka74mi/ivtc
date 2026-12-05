@@ -195,3 +195,70 @@ fn generated_features_feed_the_decision_function() {
     let decisions = passthrough(&features(FieldOrder::TopFirst, &frames));
     assert_eq!(decisions.len(), frames.len());
 }
+
+const MOUTH_RUNS: &[u32] = &[3, 3];
+
+fn mouth_region() -> (std::ops::Range<usize>, std::ops::Range<usize>) {
+    (36..60, 24..40)
+}
+
+#[test]
+fn mouth_truth_is_combed_only_when_the_two_fields_differ_in_mouth_state() {
+    let script = [segment(
+        Cadence::ThreeTwo { phase: 0 },
+        Motion::Mouth { runs: MOUTH_RUNS },
+        20,
+    )];
+    let combed: Vec<usize> = truth(&script)
+        .unwrap()
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| !t.first.same_picture(&t.second))
+        .map(|(k, _)| k)
+        .collect();
+    assert_eq!(combed, [3, 7, 18]);
+}
+
+#[test]
+fn mouth_combing_shows_in_alternate_rows_of_the_mouth_region() {
+    let script = [segment(
+        Cadence::ThreeTwo { phase: 0 },
+        Motion::Mouth { runs: MOUTH_RUNS },
+        8,
+    )];
+    let frames = generate(&layout(), FieldOrder::TopFirst, &script).unwrap();
+    let stride = layout().stride as usize;
+    let (xs, ys) = mouth_region();
+    let x = xs.start + 6;
+    let is_dark = |frame: usize, y: usize| frames[frame].data[y * stride + x] == 16;
+    for y in ys.clone() {
+        assert_eq!(is_dark(3, y), y % 2 == 1, "frame 3, row {y}");
+        assert!(!is_dark(2, y), "frame 2, row {y}");
+        assert!(is_dark(4, y), "frame 4, row {y}");
+    }
+}
+
+#[test]
+fn mouth_opening_changes_only_the_mouth_region() {
+    let script = [segment(Cadence::TwoTwo, Motion::Mouth { runs: &[1, 1] }, 2)];
+    let frames = generate(&layout(), FieldOrder::TopFirst, &script).unwrap();
+    let stride = layout().stride as usize;
+    let (xs, ys) = mouth_region();
+    let mut changed = 0;
+    for y in 0..layout().height as usize {
+        for x in 0..layout().width as usize {
+            let differs = frames[0].data[y * stride + x] != frames[1].data[y * stride + x];
+            assert_eq!(differs, xs.contains(&x) && ys.contains(&y), "({x}, {y})");
+            changed += usize::from(differs);
+        }
+    }
+    assert_eq!(changed, xs.len() * ys.len());
+}
+
+#[test]
+fn rejects_invalid_mouth_runs() {
+    for runs in [&[][..], &[3][..], &[3, 0][..]] {
+        let script = [segment(Cadence::TwoTwo, Motion::Mouth { runs }, 4)];
+        assert_eq!(truth(&script), Err(SynthError::InvalidMouth));
+    }
+}
