@@ -25,7 +25,7 @@
 ## 4. 現在進行中の作業
 - 目的: IVTC ロジックの設計を、実動画の解析結果を踏まえて確定する。現在は、解析用のサンプルを積み重ねる段階で、[報告] 設計の確定の議論は、サンプルが全然足りないため、ユーザーの指示があるまで始めない。
 - 対象: `docs/prior-art-survey.md` (先行研究の調査結果)、`docs/ivtc-design-options.md` (設計候補の比較と未決事項)、`docs/ivtc-cli-dump.md` (特徴量ダンプの仕様)、`docs/op-ed-feature-analysis.md` (OP / ED の解析結果)、`docs/program-cm-feature-analysis.md` (本編と CM 境界の解析結果)、`docs/still-scene-and-cm-boundary-analysis.md` (静止画と CM (2:2) の境界の解析結果)、`docs/cm-break-phase-analysis.md` (本編 → CM 7 本 → 本編を通した解析結果)、`docs/synthetic-evaluation.md` (疑似データ生成器と評価器の仕様)、`docs/mixed-cadence-test-video.md` (3:2 と 2:2 を混在させた試作映像の正解表と確認結果)、`docs/mixed-cadence-test-video-v2.md` (試作映像のスクリプト版 v2 の仕様と確認結果)。
-- 進捗: [確定] 論文・特許の調査と設計候補の比較をドキュメントにまとめた。特徴量ダンプ用の `ivtc-cli dump` を実装し、OP と ED の 2 区間 (65 フレーム) と、本編 2 区間、CM 境界 2 区間 (各 600 フレーム) に加えて、静止画・口パク・スクロールを含む区間と、本編と CM (2:2) の境界の CSV 4 本を解析した。weave の向きは c と p の縞量の相対比較で決まり (絶対閾値には余裕がない)、位相は同じ番組の中で、静止画や SC を挟んでも一定だった。位相が絞れるまでは、横スクロールで SC から 3〜5 フレーム、口パクで 13〜26 フレームかかった。本編 → CM 7 本 → 本編を 1 本で通した CSV (4185 フレーム) では、CM 枠の前後で同じ番組の位相が 1 つずれた (r=2 から r=3、1 例のみ)。位相の推定が必要なのは間引きだけになる可能性がある [仮説]。[確定] ユーザーが ffmpeg で作った 3:2 / 2:2 の混在映像 (6 区間、1022 フレーム) を解析し、位相のずれと SC の有無が作り方どおりに出ることを確認した (`docs/mixed-cadence-test-video.md`、CSV は `docs/data/mixed-cadence.csv`)。[確定] その改良版として `scripts/make_test_video.py` を作り、SC あり / なしと位相ずれあり / なしの全組み合わせ、強い動き、静止区間を含む 1382 フレームの映像 (v2) を生成できるようにした。ユーザー環境 (ffmpeg n8.1.3) の CSV が正解表と全項目で一致した (`docs/mixed-cadence-test-video-v2.md`、CSV は `docs/data/mixed-cadence-v2.csv`)。試作映像は 73MB ほどになりリポジトリに置かないため、スクリプトから再生成する方針で、`.m2ts` と `.truth.json` は `.gitignore` に入れた。[確定] v2 の CSV を台本から作った正解で採点し、何もしないベースラインで評価器が物差しとして動くことを確認した (`weave_mismatches` と `combed_kept` が 420、`duplicate_outputs` が 210、3:2 の 7 区間すべてで位相は一致しない。`docs/synthetic-evaluation.md`)。[確定] 試作映像 v2 に対する合格基準 (`lost_sources` 0、`combed_kept` と `weave_mismatches` 14 以下、`duplicate_outputs` 7 以下、3:2 の 7 区間すべてでロック 5 フレーム以下) を `docs/synthetic-evaluation.md` に書いた。[確定] 口パク相当 (小さな領域だけが動く) の試作映像 v3 (`scripts/make_mouth_video.py`) を作り、縞が口の位置だけに出ていることを、デコードした画素から検証した (`scripts/verify_mouth_video.py`)。dump の縞量は実動画と同程度で、不規則に口を動かした区間は、位相が絞れるまで 15 と 18 フレームだった (`docs/mouth-test-video-v3.md`、サンドボックスの ffmpeg 6.1.1 での結果)。
+- 進捗: [確定] 論文・特許の調査と設計候補の比較をドキュメントにまとめた。特徴量ダンプ用の `ivtc-cli dump` を実装し、OP と ED の 2 区間 (65 フレーム) と、本編 2 区間、CM 境界 2 区間 (各 600 フレーム) に加えて、静止画・口パク・スクロールを含む区間と、本編と CM (2:2) の境界の CSV 4 本を解析した。weave の向きは c と p の縞量の相対比較で決まり (絶対閾値には余裕がない)、位相は同じ番組の中で、静止画や SC を挟んでも一定だった。位相が絞れるまでは、横スクロールで SC から 3〜5 フレーム、口パクで 13〜26 フレームかかった。本編 → CM 7 本 → 本編を 1 本で通した CSV (4185 フレーム) では、CM 枠の前後で同じ番組の位相が 1 つずれた (r=2 から r=3、1 例のみ)。位相の推定が必要なのは間引きだけになる可能性がある [仮説]。[確定] ユーザーが ffmpeg で作った 3:2 / 2:2 の混在映像 (6 区間、1022 フレーム) を解析し、位相のずれと SC の有無が作り方どおりに出ることを確認した (`docs/mixed-cadence-test-video.md`、CSV は `docs/data/mixed-cadence.csv`)。[確定] その改良版として `scripts/make_test_video.py` を作り、SC あり / なしと位相ずれあり / なしの全組み合わせ、強い動き、静止区間を含む 1382 フレームの映像 (v2) を生成できるようにした。ユーザー環境 (ffmpeg n8.1.3) の CSV が正解表と全項目で一致した (`docs/mixed-cadence-test-video-v2.md`、CSV は `docs/data/mixed-cadence-v2.csv`)。試作映像は 73MB ほどになりリポジトリに置かないため、スクリプトから再生成する方針で、`.m2ts` と `.truth.json` は `.gitignore` に入れた。[確定] v2 の CSV を台本から作った正解で採点し、何もしないベースラインで評価器が物差しとして動くことを確認した (`weave_mismatches` と `combed_kept` が 420、`duplicate_outputs` が 210、3:2 の 7 区間すべてで位相は一致しない。`docs/synthetic-evaluation.md`)。[確定] 試作映像 v2 に対する合格基準 (`lost_sources` 0、`combed_kept` と `weave_mismatches` 14 以下、`duplicate_outputs` 7 以下、3:2 の 7 区間すべてでロック 5 フレーム以下) を `docs/synthetic-evaluation.md` に書いた。[確定] 口パク相当 (小さな領域だけが動く) の試作映像 v3 (`scripts/make_mouth_video.py`) を作り、縞が口の位置だけに出ていることを、デコードした画素から検証した (`scripts/verify_mouth_video.py`)。dump の縞量は実動画と同程度で、不規則に口を動かした区間は、位相が絞れるまで 15 と 18 フレームだった。ユーザー環境 (ffmpeg n8.1.3) でも、6 区間すべてで縞が正解表どおりに出て、CSV (`docs/data/test_mouth_v3.csv`) の集計 (`scripts/analyze_mouth_video.py`) はサンドボックスの ffmpeg 6.1.1 と同じだった (`docs/mouth-test-video-v3.md`)。
 - 未解決事項:
   - [確定] CM 枠の前後で、同じ番組の位相は、1 例で違った。[未確認] 他の番組、他の CM 枠でも違うのか、同じになる場合があるのか。違う理由も [未確認]。
   - [未確認] SC を伴わず、静止からゆっくり動き出す区間で、位相が絞れるまでのフレーム数。
@@ -34,12 +34,12 @@
   - 出力タイムスタンプの方式 (入力時刻の保持、24000/1001 への付け直し) が未決で、EVR での表示は [未確認]。
   - [報告] OP / ED の入りでケイデンスが変わるソースは稀で、サンプルが少ない。[確定] 任意の位相・SC をつなぐ疑似データ生成器と評価器を実装した (`docs/synthetic-evaluation.md`)。実動画のサンプルが少ない問題は残る。
   - [未確認] 口パクのように位相が絞れるまでに 13〜26 フレームかかる絵柄の合格基準。v3 の素材はあるが、評価器の正解 (`FrameTruth`) に口の開閉を表す動きがなく、ベースラインを測れていない。
-  - [未確認] ユーザー環境 (ffmpeg n8.1.3) で作った v3 の検証結果と CSV。
+  - [未確認] 実動画の床 (`comb_*_max`) が、GOP の位置で変わるか。v3 の CSV では、GOP の先頭の 0.059 から、最後の 0.264 まで変わった。
   - [確定] 口の開閉の周期が 4 コマ (3:2 の 1 サイクルと同じ) だと、縞が位相 2 のフレームだけに出て、位相が 2 つの候補から絞れない。[未確認] 実アニメで、この周期が続くことがあるか。続く場合に、重複の証拠など別の手がかりが要るか。
   - [未確認] 静止から「ゆっくり」動き出す区間、2:2 の静止区間、実アニメの絵柄・ノイズ・フェードを含む映像は、試作映像 v2 にもない (`docs/mixed-cadence-test-video-v2.md` の限界)。
 
 ## 5. 次のステップ
-1. 口パク相当の試作映像 v3 を、評価器で採点できるようにする。(a) ユーザー環境で v3 を作って `scripts/verify_mouth_video.py` を通し、CSV を `docs/data/` に置く。(b) 評価器の正解 (`FrameTruth`) に口の開閉を表す方法を決め、v3 のベースラインを `docs/synthetic-evaluation.md` に記録して、口パク用の合格基準を書き足す。完了の判断基準は、v3 の採点結果と合格基準が `docs/synthetic-evaluation.md` に書かれていること。静止からゆっくり動き出す区間の素材は未着手で、この後に作る。
+1. 口パク相当の試作映像 v3 を、評価器で採点できるようにする。評価器の正解 (`FrameTruth`) に口の開閉を表す方法を決め、v3 のベースラインを `docs/synthetic-evaluation.md` に記録して、口パク用の合格基準を書き足す。完了の判断基準は、v3 の採点結果と合格基準が `docs/synthetic-evaluation.md` に書かれていること。静止からゆっくり動き出す区間の素材は未着手で、この後に作る。
 2. 固定位相の間引き試作を DMO に入れる。入力 5 枚に 1 枚を固定の位相で落とし、出力タイムスタンプの方式 (入力時刻の保持、24000/1001 への付け直し) を MPC-HC の実機で比べる。あわせて、出力メディアタイプにプログレッシブとフレームレートを宣言する処理と、入力からフィールド順を得る方法を決める。完了の判断基準は、方式ごとの再生結果 (A/V 同期、表示の滑らかさ) が `docs/` に記録されていること。
 3. 実動画の解析結果から設計を確定し、`docs/ivtc-design-options.md` に反映する。完了の判断基準は、未決事項 (位相推定の方式、出力タイムスタンプ、間引きの上限) に結論が出ていること。サンプルを積み重ねている間は着手せず、ユーザーの指示を待つ。
 4. 確定した設計で `ivtc-core` に IVTC (位相推定・weave の選択・間引き) を実装し、疑似データと試作映像 v2 で採点する。
@@ -76,7 +76,7 @@
   - 試作映像 v2 を作るスクリプトと、その CSV を正解表と照合するスクリプト (正解表は `make_test_video.py` の `plan()`)。
 - `docs/mouth-test-video-v3.md`
   - 口パク相当の試作映像 (v3) の仕様、区間ごとの正解表、縞が口の位置だけに出ていることの検証、実動画との比較、限界。
-- `scripts/make_mouth_video.py`、`scripts/verify_mouth_video.py`
-  - 口パク相当の試作映像 v3 を作るスクリプトと、縞の位置と数を正解表と照合するスクリプト (正解表は `make_mouth_video.py` の `plan()`)。
+- `scripts/make_mouth_video.py`、`scripts/verify_mouth_video.py`、`scripts/analyze_mouth_video.py`
+  - 口パク相当の試作映像 v3 を作るスクリプトと、縞の位置と数を正解表と照合するスクリプト、`docs/data/test_mouth_v3.csv` を集計して `docs/mouth-test-video-v3.md` の数値を再現するスクリプト (正解表は `make_mouth_video.py` の `plan()`)。
 - `scripts/analyze_cadence.py`、`scripts/analyze_still_scene.py`、`scripts/analyze_op_ed.py`、`scripts/analyze_cm_break.py`、`scripts/analyze_mixed_cadence.py`
   - `docs/` の 5 つの解析結果を再現するスクリプト。使った CSV は `docs/data/` にある。

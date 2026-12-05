@@ -65,7 +65,7 @@ IVTC の判定ロジックを、実動画に頼らず機械的に評価するた
 - [確定] 生成器の画像を `analyze_frame` に通すと、tff・bff の両方で、位相 2 と 3 のフレームだけ `comb_c` に縞が出て `comb_p` は 0、位相 2 で `sad_fs` が 0、位相 4 で `sad_ss` が 0 になる。実動画の解析 (`docs/op-ed-feature-analysis.md`) で見えている 3:2 の特徴と同じである (`tests/synth.rs`)。
 - [確定] 2:2 と静止画では縞が出ない (`tests/synth.rs`)。
 - [確定] 正解をそのまま判定に使うと全指標が 0 (`phase_locks` は 0)、何もしない判定 (`decision::passthrough`) では 3:2 の 20 フレームに対して `weave_mismatches` と `combed_kept` が 8、`duplicate_outputs` が 4 になる (`tests/eval.rs`)。
-- [確定] `docs/data/` の CSV 11 本は、すべて `features_csv::parse` で読める (`tests/features_csv.rs`)。
+- [確定] `docs/data/` の CSV 14 本は、すべて `features_csv::parse` で読める (`tests/features_csv.rs`)。
 - [確定] `truth` は `generate` と同じ正解を返す。`generate` は `truth` の結果に画像を付けているだけである (`tests/synth.rs`)。
 - [確定] 試作映像 v2 の台本から作った正解は、実映像の CSV と整合する。3:2 の区間で位相 2 のフレーム 204 枚 (前後 2 フレームが同じ区間内にあるもの) すべてで、前後 2 フレームの窓の中で `sad_fs` が最小になる。区間 8 の先頭の静止 30 フレームは、`sad_fs` に差が出ないため除いた (`tests/mixed_cadence_v2.rs`)。
 
