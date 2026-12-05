@@ -8,6 +8,7 @@ use ivtc_core::features_csv::parse;
 use ivtc_core::synth::{Cadence, FrameTruth, Motion, Segment, truth};
 
 const THRESHOLD: f64 = 0.6;
+const TWO_FRAME_MOUTH_SEGMENT: usize = 4;
 
 const SEGMENTS: [(usize, bool, &[u32]); 6] = [
     (150, true, &[3, 3]),
@@ -103,6 +104,43 @@ fn doing_nothing_scores_the_baseline() {
             duplicate_outputs: 150,
             lost_sources: 0,
             phase_locks: [0, 1, 2, 4, 5].map(unlocked).to_vec(),
+        }
+    );
+}
+
+fn without_two_frame_mouth<T: Clone>(truth: &[FrameTruth], items: &[T]) -> Vec<T> {
+    truth
+        .iter()
+        .zip(items)
+        .filter(|(t, _)| t.segment != TWO_FRAME_MOUTH_SEGMENT)
+        .map(|(_, item)| item.clone())
+        .collect()
+}
+
+#[test]
+fn baseline_without_the_two_frame_mouth_segment() {
+    let truth = truth(&v3_script()).unwrap();
+    let decisions = passthrough(&load_features());
+    let report = evaluate(
+        &without_two_frame_mouth(&truth, &truth),
+        &without_two_frame_mouth(&truth, &decisions),
+    )
+    .unwrap();
+    let unlocked = |segment| PhaseLock {
+        segment,
+        frames: None,
+    };
+    assert_eq!(
+        report,
+        Report {
+            frames: 720,
+            kept: 720,
+            weave_mismatches: 240,
+            combed_kept: 56,
+            orphan_frames: 0,
+            duplicate_outputs: 120,
+            lost_sources: 0,
+            phase_locks: [0, 1, 2, 5].map(unlocked).to_vec(),
         }
     );
 }
