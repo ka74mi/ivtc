@@ -32,11 +32,40 @@ pub enum Cadence {
 pub enum Motion {
     Still,
     Pan { speed: u32 },
+    Mouth { runs: &'static [u32] },
+}
+
+fn mouth_open(runs: &[u32], offset: u32) -> bool {
+    let position = offset % runs.iter().sum::<u32>();
+    let mut edge = 0;
+    for (index, length) in runs.iter().enumerate() {
+        edge += length;
+        if position < edge {
+            return index % 2 == 1;
+        }
+    }
+    false
 }
 
 impl Motion {
-    pub fn is_moving(self) -> bool {
-        matches!(self, Self::Pan { speed } if speed > 0)
+    fn time(self, source: u32, offset: u32) -> u32 {
+        match self {
+            Self::Still => 0,
+            Self::Pan { speed } if speed > 0 => source,
+            Self::Pan { .. } => 0,
+            Self::Mouth { runs } => u32::from(mouth_open(runs, offset)),
+        }
+    }
+
+    fn speed(self) -> u32 {
+        match self {
+            Self::Pan { speed } => speed,
+            Self::Still | Self::Mouth { .. } => 0,
+        }
+    }
+
+    fn has_mouth(self) -> bool {
+        matches!(self, Self::Mouth { .. })
     }
 }
 
@@ -70,6 +99,7 @@ pub struct SynthFrame {
 pub enum SynthError {
     PictureTooSmall,
     InvalidPhase,
+    InvalidMouth,
 }
 
 fn first_parity(order: FieldOrder) -> usize {
@@ -107,11 +137,7 @@ fn field_id(segment: &Segment, offset: u32) -> FieldId {
     FieldId {
         scene: segment.scene,
         source,
-        time: if segment.motion.is_moving() {
-            source
-        } else {
-            0
-        },
+        time: segment.motion.time(source, offset),
     }
 }
 
@@ -126,14 +152,22 @@ fn rect_x(id: FieldId, speed: u32, layout: &Nv12Layout, shift: usize) -> usize {
     (id.scene as usize * 29 + speed as usize * id.time as usize + shift) % range
 }
 
-fn write_row(out: &mut [u8], y: usize, id: FieldId, speed: u32, layout: &Nv12Layout) {
+fn in_mouth(x: usize, y: usize, layout: &Nv12Layout) -> bool {
+    let (width, height) = (layout.width as usize, layout.height as usize);
+    (width * 3 / 8..width * 5 / 8).contains(&x) && (height * 3 / 8..height * 5 / 8).contains(&y)
+}
+
+fn write_row(out: &mut [u8], y: usize, id: FieldId, motion: Motion, layout: &Nv12Layout) {
+    let speed = motion.speed();
     let height = layout.height as usize;
     let bright_x = rect_x(id, speed, layout, 0);
     let dark_x = rect_x(id, speed, layout, layout.width as usize / 2);
     let in_bright = (height / 8..height * 3 / 8).contains(&y);
     let in_dark = (height * 5 / 8..height * 7 / 8).contains(&y);
     for (x, px) in out.iter_mut().enumerate() {
-        *px = if in_bright && (bright_x..bright_x + RECT_WIDTH).contains(&x) {
+        *px = if motion.has_mouth() && id.time == 1 && in_mouth(x, y, layout) {
+            DARK
+        } else if in_bright && (bright_x..bright_x + RECT_WIDTH).contains(&x) {
             BRIGHT
         } else if in_dark && (dark_x..dark_x + RECT_WIDTH).contains(&x) {
             DARK
@@ -146,7 +180,7 @@ fn write_row(out: &mut [u8], y: usize, id: FieldId, speed: u32, layout: &Nv12Lay
 fn render(
     layout: &Nv12Layout,
     order: FieldOrder,
-    speed: u32,
+    motion: Motion,
     first: FieldId,
     second: FieldId,
 ) -> Vec<u8> {
@@ -160,25 +194,32 @@ fn render(
             &mut data[y * stride..y * stride + width],
             y,
             id,
-            speed,
+            motion,
             layout,
         );
     }
     data
 }
 
-fn validate_phases(script: &[Segment]) -> Result<(), SynthError> {
+fn validate(script: &[Segment]) -> Result<(), SynthError> {
     let invalid_phase = script
         .iter()
         .any(|s| matches!(s.cadence, Cadence::ThreeTwo { phase } if phase >= CADENCE_PERIOD));
     if invalid_phase {
         return Err(SynthError::InvalidPhase);
     }
+    let invalid_mouth = script.iter().any(|s| {
+        matches!(s.motion, Motion::Mouth { runs }
+            if runs.is_empty() || runs.len() % 2 != 0 || runs.contains(&0))
+    });
+    if invalid_mouth {
+        return Err(SynthError::InvalidMouth);
+    }
     Ok(())
 }
 
 pub fn truth(script: &[Segment]) -> Result<Vec<FrameTruth>, SynthError> {
-    validate_phases(script)?;
+    validate(script)?;
 
     let mut frames: Vec<FrameTruth> = Vec::new();
     let mut last_first: Option<FieldId> = None;
@@ -214,15 +255,15 @@ pub fn generate(
     }
     let frames = truth(script)?
         .into_iter()
-        .map(|truth| {
-            let speed = match script[truth.segment].motion {
-                Motion::Still => 0,
-                Motion::Pan { speed } => speed,
-            };
-            SynthFrame {
-                data: render(layout, order, speed, truth.first, truth.second),
-                truth,
-            }
+        .map(|truth| SynthFrame {
+            data: render(
+                layout,
+                order,
+                script[truth.segment].motion,
+                truth.first,
+                truth.second,
+            ),
+            truth,
         })
         .collect();
     Ok(frames)
