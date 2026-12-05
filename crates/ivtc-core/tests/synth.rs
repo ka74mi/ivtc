@@ -1,7 +1,7 @@
 use ivtc_core::decision::{Weave, passthrough};
 use ivtc_core::features::{FieldOrder, FrameFeatures, analyze_frame};
 use ivtc_core::nv12::Nv12Layout;
-use ivtc_core::synth::{Cadence, Motion, Segment, SynthError, SynthFrame, generate};
+use ivtc_core::synth::{Cadence, Motion, Segment, SynthError, SynthFrame, generate, truth};
 
 const ORDERS: [FieldOrder; 2] = [FieldOrder::TopFirst, FieldOrder::BottomFirst];
 
@@ -133,6 +133,26 @@ fn rejects_invalid_input() {
         generate(&layout(), FieldOrder::TopFirst, &script),
         Err(SynthError::InvalidPhase)
     );
+}
+
+#[test]
+fn truth_alone_matches_the_truth_of_generated_frames() {
+    let mut other_scene = segment(Cadence::TwoTwo, Motion::Still, 7);
+    other_scene.scene = 2;
+    let script = [
+        segment(Cadence::ThreeTwo { phase: 3 }, pan(), 12),
+        other_scene,
+        segment(Cadence::ThreeTwo { phase: 0 }, Motion::Still, 9),
+    ];
+    let generated: Vec<_> = generate(&layout(), FieldOrder::TopFirst, &script)
+        .unwrap()
+        .iter()
+        .map(|f| f.truth)
+        .collect();
+    assert_eq!(truth(&script).unwrap(), generated);
+
+    let invalid = [segment(Cadence::ThreeTwo { phase: 5 }, pan(), 1)];
+    assert_eq!(truth(&invalid), Err(SynthError::InvalidPhase));
 }
 
 #[test]

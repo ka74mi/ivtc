@@ -1,6 +1,6 @@
 ## synthetic-evaluation
 
-IVTC の判定ロジックを、実動画に頼らず機械的に評価するための疑似データ生成器と評価器の仕様。作成日は 2026-12-04。実装は `crates/ivtc-core/src/synth.rs` (生成器)、`eval.rs` (評価器)、`decision.rs` (判定結果の型)、`features_csv.rs` (CSV の読み込み) にある。
+IVTC の判定ロジックを、実動画に頼らず機械的に評価するための疑似データ生成器と評価器の仕様。作成日は 2026-12-04。実装は `crates/ivtc-core/src/synth.rs` (生成器と、画像を作らず正解だけを作る `truth`)、`eval.rs` (評価器)、`decision.rs` (判定結果の型)、`features_csv.rs` (CSV の読み込み) にある。
 
 凡例: [確定] はコードとテストで確認済み、[仮説] は未検証の推測、[未確認] は未調査。
 
@@ -60,12 +60,32 @@ IVTC の判定ロジックを、実動画に頼らず機械的に評価するた
 
 ### 検証
 
-実行: `cargo test -p ivtc-core --test synth --test eval --test features_csv`
+実行: `cargo test -p ivtc-core --test synth --test eval --test features_csv --test mixed_cadence_v2`
 
 - [確定] 生成器の画像を `analyze_frame` に通すと、tff・bff の両方で、位相 2 と 3 のフレームだけ `comb_c` に縞が出て `comb_p` は 0、位相 2 で `sad_fs` が 0、位相 4 で `sad_ss` が 0 になる。実動画の解析 (`docs/op-ed-feature-analysis.md`) で見えている 3:2 の特徴と同じである (`tests/synth.rs`)。
 - [確定] 2:2 と静止画では縞が出ない (`tests/synth.rs`)。
 - [確定] 正解をそのまま判定に使うと全指標が 0 (`phase_locks` は 0)、何もしない判定 (`decision::passthrough`) では 3:2 の 20 フレームに対して `weave_mismatches` と `combed_kept` が 8、`duplicate_outputs` が 4 になる (`tests/eval.rs`)。
 - [確定] `docs/data/` の CSV 11 本は、すべて `features_csv::parse` で読める (`tests/features_csv.rs`)。
+- [確定] `truth` は `generate` と同じ正解を返す。`generate` は `truth` の結果に画像を付けているだけである (`tests/synth.rs`)。
+- [確定] 試作映像 v2 の台本から作った正解は、実映像の CSV と整合する。3:2 の区間で位相 2 のフレーム 204 枚 (前後 2 フレームが同じ区間内にあるもの) すべてで、前後 2 フレームの窓の中で `sad_fs` が最小になる。区間 8 の先頭の静止 30 フレームは、`sad_fs` に差が出ないため除いた (`tests/mixed_cadence_v2.rs`)。
+
+### 試作映像 v2 の採点
+
+試作映像 v2 (`docs/mixed-cadence-test-video-v2.md`) の CSV (`docs/data/mixed-cadence-v2.csv`、1382 フレーム) を、台本から作った正解で、何もしない判定 (`decision::passthrough`) に対して採点した結果。物差しとして動くことの確認であり、IVTC の性能ではない。
+
+- 台本は `tests/mixed_cadence_v2.rs` の `v2_script` にある。区間 0〜9 のフレーム数 (301、150、150、120、151、100、100、90、100、120) と、3:2 / 2:2 の別は `docs/mixed-cadence-test-video-v2.md` の区間表のとおりで、3:2 の区間は位相 0 から始める。`scene` は区間ごとに別の値にし、動きは全区間 `Pan { speed: 4 }` とした。
+
+| 指標 | 値 | 内訳 |
+| --- | --- | --- |
+| `frames` / `kept` | 1382 / 1382 | 何も落とさない |
+| `weave_mismatches` | 420 | 3:2 の 1052 フレームのうち、位相 2 と 3 の 2/5 |
+| `combed_kept` | 420 | 動きがあるものとして数えた値 (限界を参照) |
+| `orphan_frames` | 0 | すべての 3:2 の区間が位相 0 から始まる |
+| `duplicate_outputs` | 210 | 3:2 の各サイクルに 1 枚 (位相 2) |
+| `lost_sources` | 0 | 何も落とさないので、失うソースはない |
+| `phase_locks` | 区間 0、1、2、4、5、6、8 のすべてが `None` | 位相を推定しないので、どの区間も一致しない |
+
+- 3:2 の区間の長さは、301 / 150 / 150 / 151 / 100 / 100 / 100 の計 1052 フレームで、位相 2 と 3 の数は 120 + 60 + 60 + 60 + 40 + 40 + 40 の 420 である。位相 2 は 210 (60 + 30 + 30 + 30 + 20 + 20 + 20)。
 
 ### 限界
 
@@ -74,3 +94,5 @@ IVTC の判定ロジックを、実動画に頼らず機械的に評価するた
 - 現実の編集で起きるフィールドの欠落・重複 (ケイデンスの崩れ方) は、区間のつなぎ (位相ジャンプと SC) でしか再現しない。実際の崩れ方と一致するかは [未確認]。
 - 評価器は正解を持つ疑似データ専用である。`docs/data/` の CSV には正解がないため、判定関数を通して挙動を見ることはできるが、採点はできない。
 - 判定関数は何もしないベースラインのみで、位相推定・weave の選択・間引きは実装していない。
+- 試作映像 v2 の台本は、区間 8 の先頭の静止 30 フレームを動きありとして扱う。実映像では静止中に縞が出ないので、実際の `combed_kept` は 420 より小さい [仮説]。静止を別の区間に分けると、`phase_locks` の区間番号が変わる。
+- 台本の `start` と `scene` は、区間ごとに別の絵柄になるよう決めただけで、実映像の `testsrc2` の絵柄とは関係がない。
