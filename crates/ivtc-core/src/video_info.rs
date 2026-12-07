@@ -3,6 +3,8 @@ use crate::nv12::{LayoutError, Nv12Layout};
 pub const BI_NV12: u32 = 0x3231_564E;
 pub const VIDEOINFOHEADER_SIZE: usize = 88;
 pub const VIDEOINFOHEADER2_SIZE: usize = 112;
+pub const AMINTERLACE_IS_INTERLACED: u32 = 0x0000_0001;
+pub const AMINTERLACE_FIELD1_FIRST: u32 = 0x0000_0004;
 
 const OFF_RC_SOURCE: usize = 0;
 const OFF_AVG_TIME_PER_FRAME: usize = 40;
@@ -38,6 +40,23 @@ pub enum VideoInfoError {
     Layout(LayoutError),
 }
 
+pub fn declare_progressive(
+    kind: VideoInfoKind,
+    format: &mut [u8],
+    avg_time_per_frame: i64,
+) -> Result<(), VideoInfoError> {
+    if format.len() < kind.header_size() {
+        return Err(VideoInfoError::TooShort);
+    }
+    format[OFF_AVG_TIME_PER_FRAME..OFF_AVG_TIME_PER_FRAME + 8]
+        .copy_from_slice(&avg_time_per_frame.to_le_bytes());
+    if kind == VideoInfoKind::V2 {
+        format[OFF_INTERLACE_FLAGS_V2..OFF_INTERLACE_FLAGS_V2 + 4]
+            .copy_from_slice(&0u32.to_le_bytes());
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VideoInfo {
     pub kind: VideoInfoKind,
@@ -56,6 +75,15 @@ fn i32_at(b: &[u8], o: usize) -> i32 {
 }
 
 impl VideoInfo {
+    pub fn is_interlaced(&self) -> bool {
+        self.interlace_flags & AMINTERLACE_IS_INTERLACED != 0
+    }
+
+    pub fn field1_first(&self) -> Option<bool> {
+        self.is_interlaced()
+            .then_some(self.interlace_flags & AMINTERLACE_FIELD1_FIRST != 0)
+    }
+
     pub fn parse(kind: VideoInfoKind, bytes: &[u8]) -> Result<Self, VideoInfoError> {
         if bytes.len() < kind.header_size() {
             return Err(VideoInfoError::TooShort);
@@ -148,6 +176,50 @@ mod tests {
         let v = VideoInfo::parse(VideoInfoKind::V1, &b).unwrap();
         assert_eq!(v.layout, Nv12Layout::packed(1920, 1080).unwrap());
         assert_eq!(v.interlace_flags, 0);
+    }
+
+    #[test]
+    fn field_order_is_known_only_for_interlaced_streams() {
+        let mut b = build(VideoInfoKind::V2, 16, 16, None, BI_NV12);
+        let flags = |b: &[u8]| VideoInfo::parse(VideoInfoKind::V2, b).unwrap();
+
+        b[48..52].copy_from_slice(&0u32.to_le_bytes());
+        assert_eq!(flags(&b).field1_first(), None);
+        b[48..52].copy_from_slice(&0x4u32.to_le_bytes());
+        assert_eq!(flags(&b).field1_first(), None);
+        b[48..52].copy_from_slice(&0x1u32.to_le_bytes());
+        assert_eq!(flags(&b).field1_first(), Some(false));
+        b[48..52].copy_from_slice(&0x5u32.to_le_bytes());
+        assert_eq!(flags(&b).field1_first(), Some(true));
+        b[48..52].copy_from_slice(&0xA5u32.to_le_bytes());
+        assert!(flags(&b).is_interlaced());
+        assert_eq!(flags(&b).field1_first(), Some(true));
+    }
+
+    #[test]
+    fn declaring_progressive_clears_the_interlace_flags_and_sets_the_frame_time() {
+        let mut b = build(VideoInfoKind::V2, 1536, 1088, Some((1440, 1080)), BI_NV12);
+        b[48..52].copy_from_slice(&0xA5u32.to_le_bytes());
+        let before = VideoInfo::parse(VideoInfoKind::V2, &b).unwrap();
+
+        declare_progressive(VideoInfoKind::V2, &mut b, 417_083).unwrap();
+
+        let after = VideoInfo::parse(VideoInfoKind::V2, &b).unwrap();
+        assert_eq!(after.interlace_flags, 0);
+        assert_eq!(after.avg_time_per_frame, 417_083);
+        assert_eq!(after.layout, before.layout);
+    }
+
+    #[test]
+    fn declaring_progressive_on_v1_only_sets_the_frame_time() {
+        let mut b = build(VideoInfoKind::V1, 1920, -1080, None, BI_NV12);
+        declare_progressive(VideoInfoKind::V1, &mut b, 417_083).unwrap();
+        let v = VideoInfo::parse(VideoInfoKind::V1, &b).unwrap();
+        assert_eq!((v.interlace_flags, v.avg_time_per_frame), (0, 417_083));
+        assert_eq!(
+            declare_progressive(VideoInfoKind::V1, &mut b[..10], 1),
+            Err(VideoInfoError::TooShort)
+        );
     }
 
     #[test]
