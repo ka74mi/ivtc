@@ -44,6 +44,14 @@ impl<T> DelayQueue<T> {
         self.items.push_back(item);
     }
 
+    pub fn front_ready(&self) -> Option<&T> {
+        if self.has_ready() {
+            self.items.front()
+        } else {
+            None
+        }
+    }
+
     pub fn pop_ready(&mut self) -> Option<T> {
         if !self.has_ready() {
             return None;
@@ -105,6 +113,20 @@ mod tests {
             (Some(1), Some(2), Some(3), None)
         );
         assert!(!q.is_draining() && q.accepts_input());
+    }
+
+    #[test]
+    fn front_ready_peeks_without_consuming() {
+        let mut q = DelayQueue::new(1);
+        q.push(1);
+        assert_eq!(q.front_ready(), None);
+        q.push(2);
+        assert_eq!(q.front_ready(), Some(&1));
+        assert_eq!(q.front_ready(), Some(&1));
+        assert_eq!(q.pop_ready(), Some(1));
+        assert_eq!(q.front_ready(), None);
+        q.begin_drain();
+        assert_eq!(q.front_ready(), Some(&2));
     }
 
     #[test]
