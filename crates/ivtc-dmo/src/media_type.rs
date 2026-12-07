@@ -1,4 +1,4 @@
-use ivtc_core::video_info::{VideoInfo, VideoInfoKind};
+use ivtc_core::video_info::{VideoInfo, VideoInfoKind, declare_progressive};
 use windows::Win32::Foundation::E_POINTER;
 use windows::Win32::Media::DxMediaObjects::{
     DMO_E_TYPE_NOT_ACCEPTED, DMO_MEDIA_TYPE, MoInitMediaType,
@@ -59,15 +59,25 @@ impl NegotiatedType {
     pub(crate) fn describe(&self) -> String {
         let l = &self.info.layout;
         format!(
-            "{:?} {}x{} stride={} planeH={} avgTime={} interlace={:#x}",
+            "{:?} {}x{} stride={} planeH={} avgTime={} interlace={:#x} field1First={:?}",
             self.info.kind,
             l.width,
             l.height,
             l.stride,
             l.plane_height,
             self.info.avg_time_per_frame,
-            self.info.interlace_flags
+            self.info.interlace_flags,
+            self.info.field1_first()
         )
+    }
+
+    pub(crate) fn declared_progressive(&self, avg_time_per_frame: i64) -> DmoResult<Self> {
+        let mut format = self.format.clone();
+        declare_progressive(self.info.kind, &mut format, avg_time_per_frame)
+            .map_err(|_| DMO_E_TYPE_NOT_ACCEPTED)?;
+        let info =
+            VideoInfo::parse(self.info.kind, &format).map_err(|_| DMO_E_TYPE_NOT_ACCEPTED)?;
+        Ok(Self { info, format })
     }
 
     /// # Safety

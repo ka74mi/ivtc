@@ -1,3 +1,4 @@
+pub mod decimate;
 pub mod decision;
 pub mod delay_queue;
 pub mod eval;

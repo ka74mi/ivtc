@@ -106,18 +106,36 @@ fn media_type(format: &mut [u8]) -> DMO_MEDIA_TYPE {
 
 static CREATE_LOCK: Mutex<()> = Mutex::new(());
 
-fn create_dmo(delay: usize) -> IMediaObject {
+fn create_dmo_with(settings: &[(&str, String)]) -> IMediaObject {
     let _guard = CREATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    unsafe { std::env::set_var("PLAYBACK_IVTC_DELAY", delay.to_string()) };
+    for (name, value) in settings {
+        unsafe { std::env::set_var(name, value) };
+    }
     let mut raw = core::ptr::null_mut();
     let hr = unsafe { create_instance(core::ptr::null_mut(), &IMediaObject::IID, &mut raw) };
-    unsafe { std::env::remove_var("PLAYBACK_IVTC_DELAY") };
+    for (name, _) in settings {
+        unsafe { std::env::remove_var(name) };
+    }
     assert_eq!(hr, S_OK);
     unsafe { IMediaObject::from_raw(raw) }
 }
 
+fn create_dmo(delay: usize) -> IMediaObject {
+    create_dmo_with(&[("PLAYBACK_IVTC_DELAY", delay.to_string())])
+}
+
+fn create_decimating_dmo(phase: u8, timestamps: &str) -> IMediaObject {
+    create_dmo_with(&[
+        ("PLAYBACK_IVTC_DECIMATE", phase.to_string()),
+        ("PLAYBACK_IVTC_TIMESTAMPS", timestamps.to_string()),
+    ])
+}
+
 fn negotiated_dmo(delay: usize) -> IMediaObject {
-    let mo = create_dmo(delay);
+    negotiate(create_dmo(delay))
+}
+
+fn negotiate(mo: IMediaObject) -> IMediaObject {
     let mut format = format_block();
     let mt = media_type(&mut format);
     unsafe {
@@ -322,4 +340,88 @@ fn flush_discards_queued_frames_and_accepts_input_again() {
     let hr = unsafe { (mo.vtable().GetInputStatus)(mo.as_raw(), 0, &mut flags) };
     assert_eq!(hr, S_OK);
     assert_ne!(flags & DMO_INPUT_STATUSF_ACCEPT_DATA.0 as u32, 0);
+}
+
+fn preferred_output_format(mo: &IMediaObject) -> Vec<u8> {
+    let mut out = DMO_MEDIA_TYPE {
+        majortype: GUID::zeroed(),
+        subtype: GUID::zeroed(),
+        bFixedSizeSamples: BOOL(0),
+        bTemporalCompression: BOOL(0),
+        lSampleSize: 0,
+        formattype: GUID::zeroed(),
+        pUnk: ManuallyDrop::new(None),
+        cbFormat: 0,
+        pbFormat: core::ptr::null_mut(),
+    };
+    let hr = unsafe { (mo.vtable().GetOutputType)(mo.as_raw(), 0, 0, &mut out) };
+    assert_eq!(hr, S_OK);
+    unsafe { core::slice::from_raw_parts(out.pbFormat, out.cbFormat as usize) }.to_vec()
+}
+
+fn interlaced_format() -> Vec<u8> {
+    let mut format = format_block();
+    format[48..52].copy_from_slice(&0xA5u32.to_le_bytes());
+    format
+}
+
+#[test]
+fn decimation_drops_the_fixed_phase_frame_and_regrids_the_times() {
+    let mo = negotiate(create_decimating_dmo(1, "regrid"));
+    let times = [0i64, 333_667, 667_334, 1_001_001, 1_334_668];
+
+    let first = (push(&mo, 1, times[0]), pull(&mo, &[]));
+    assert_eq!(first.0, S_OK);
+    assert_eq!((first.1.hr, first.1.time), (S_OK, 0));
+    assert_eq!(first.1.bytes, frame(1));
+
+    let dropped = (push(&mo, 2, times[1]), pull(&mo, &[]));
+    assert_eq!((dropped.0, dropped.1.hr), (S_FALSE, S_FALSE));
+
+    for (seed, expected) in [(3u8, 417_083i64), (4, 834_166), (5, 1_251_250)] {
+        let t = times[usize::from(seed) - 1];
+        assert_eq!(push(&mo, seed, t), S_OK);
+        let out = pull(&mo, &[]);
+        assert_eq!(out.hr, S_OK);
+        assert_eq!(out.time, expected);
+        assert_eq!(out.bytes, frame(seed));
+    }
+}
+
+#[test]
+fn decimation_with_kept_timestamps_leaves_the_input_times() {
+    let mo = negotiate(create_decimating_dmo(0, "keep"));
+    assert_eq!(push(&mo, 1, 100), S_FALSE);
+    assert_eq!(pull(&mo, &[]).hr, S_FALSE);
+    assert_eq!(push(&mo, 2, 200), S_OK);
+    let out = pull(&mo, &[]);
+    assert_eq!((out.hr, out.time), (S_OK, 200));
+    assert_eq!(out.bytes, frame(2));
+}
+
+#[test]
+fn decimating_dmo_offers_a_progressive_output_type_at_24000_1001() {
+    let mo = create_decimating_dmo(0, "regrid");
+    let mut format = interlaced_format();
+    let mt = media_type(&mut format);
+    unsafe {
+        assert_eq!((mo.vtable().SetInputType)(mo.as_raw(), 0, &mt, 0), S_OK);
+    }
+    let offered = preferred_output_format(&mo);
+    assert_eq!(offered.len(), format.len());
+    assert_eq!(&offered[40..48], &417_083i64.to_le_bytes());
+    assert_eq!(&offered[48..52], &0u32.to_le_bytes());
+    assert_eq!(&offered[..40], &format[..40]);
+    assert_eq!(&offered[52..], &format[52..]);
+}
+
+#[test]
+fn passthrough_dmo_offers_the_input_type_unchanged() {
+    let mo = create_dmo(0);
+    let mut format = interlaced_format();
+    let mt = media_type(&mut format);
+    unsafe {
+        assert_eq!((mo.vtable().SetInputType)(mo.as_raw(), 0, &mt, 0), S_OK);
+    }
+    assert_eq!(preferred_output_format(&mo), format);
 }
