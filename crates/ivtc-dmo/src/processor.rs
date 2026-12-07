@@ -1,3 +1,4 @@
+use ivtc_core::decimate::{DecimationConfig, OUTPUT_AVG_TIME_PER_FRAME};
 use ivtc_core::passthrough::{PassError, Passthrough, SampleMeta};
 use windows::Win32::Foundation::{E_FAIL, E_INVALIDARG};
 use windows::Win32::Media::DxMediaObjects::{
@@ -41,6 +42,7 @@ fn map_err(e: PassError) -> HRESULT {
 pub(crate) struct Processor {
     input: Option<NegotiatedType>,
     output: Option<NegotiatedType>,
+    decimation: Option<DecimationConfig>,
     core: Passthrough,
 }
 
@@ -50,11 +52,16 @@ impl Processor {
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
             .map_or(0, |n| n.min(DELAY_MAX));
-        trace!("Processor::new delay={delay}");
+        let decimation = DecimationConfig::from_settings(
+            std::env::var("PLAYBACK_IVTC_DECIMATE").ok().as_deref(),
+            std::env::var("PLAYBACK_IVTC_TIMESTAMPS").ok().as_deref(),
+        );
+        trace!("Processor::new delay={delay} decimation={decimation:?}");
         Self {
             input: None,
             output: None,
-            core: Passthrough::new(delay),
+            decimation,
+            core: Passthrough::with_decimation(delay, decimation),
         }
     }
 
@@ -66,11 +73,16 @@ impl Processor {
         self.output.as_ref().ok_or(DMO_E_TYPE_NOT_SET)
     }
 
-    pub(crate) fn preferred_output_type(&self) -> DmoResult<&NegotiatedType> {
-        self.output
-            .as_ref()
-            .or(self.input.as_ref())
-            .ok_or(DMO_E_TYPE_NOT_SET)
+    pub(crate) fn preferred_output_type(&self) -> DmoResult<NegotiatedType> {
+        if let Some(output) = &self.output {
+            return Ok(output.clone());
+        }
+        let input = self.input.as_ref().ok_or(DMO_E_TYPE_NOT_SET)?;
+        if self.decimation.is_some() {
+            input.declared_progressive(OUTPUT_AVG_TIME_PER_FRAME)
+        } else {
+            Ok(input.clone())
+        }
     }
 
     pub(crate) fn set_input_type(&mut self, new: NegotiatedType, test_only: bool) -> DmoResult<()> {
@@ -129,8 +141,10 @@ impl Processor {
         let (i, o, d) = self.core.counters();
         let dropped = self.core.flush();
         trace!(
-            "flush: dropped {dropped} queued (in={i} out={o} dropped_total={})",
-            d + dropped as u64
+            "flush: dropped {dropped} queued (in={i} out={o} dropped_total={} decimated={} resyncs={})",
+            d + dropped as u64,
+            self.core.decimated(),
+            self.core.resyncs()
         );
     }
 
