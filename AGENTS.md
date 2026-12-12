@@ -13,14 +13,14 @@
 
 - 実行環境は Windows (sudo が利用できる PowerShell)。開発ディレクトリは `C:\Users\ka74mi\workspace\ivtc`。
 - 最新の修正版は `https://github.com/ka74mi/ivtc` を clone して取得する。
-- Linux の作業サンドボックスで `cargo check`、`cargo clippy`、`cargo test`、`cargo fmt` を実行できるのは `ivtc-core`、`ivtc-cli`、`xtask` のみ。
-- `ivtc-dmo` は `windows-core` が Linux でコンパイルできないため、ビルドもテストも ユーザーの Windows 環境でしか確認できない。
+- パッチ作成前に `bash scripts/verify.sh` を通す。Rust の導入もこのスクリプトが行う。
+- `ivtc-dmo` はサンドボックスでは型検査と lint まで可能。テストは CI (Windows)、実機動作はユーザー環境で確認する。
 
 ## 3. 基本ルール
 
 - 口語的・比喩的・曖昧な表現を避け、動作や状態を正確に表す具体的な語彙を選び、明確で直接的な日本語で応答する。
 - 括弧は略語・原語・単位・出典・図表参照・短い注釈などに限定し、長い補足説明や重要な条件は独立した文章にする。
-- 作業開始時に `WORKLOG.md` の内容を必ず確認する。必要に応じて `docs/*.md` の内容も確認する。
+- 作業開始時に `WORKLOG.md` と `git log --oneline -10` を必ず確認する。必要に応じて `docs/*.md` も確認する。
 - ユーザーが明示的に依頼した範囲だけを作業し、開始前に必ず確認をとる。
 - 作業開始時の前置きとして、指示の復唱や遵守宣言は行わない。
 - 判断に必要な情報が足りない場合はユーザーに質問する。
@@ -28,14 +28,14 @@
 - 依頼範囲外の機能追加や過剰設計の提案は行わない。わずかな改善のために複雑な仕組みや過大な労力を持ち込まない。
 - マルチバイト文字が壊れるため `cut -c` `head -c` `tail -c` は使わず、`python3` で文字単位に処理する。
 
-## 3. ドキュメント運用
+## 4. ドキュメント運用
 
-- ドキュメントの作成・編集・更新を行う前に、そのセッション内で未読の場合に限り `.claude/skills/documentation-guidelines/SKILL.md` を読み、内容に従う。
+- ドキュメントの作成・編集・更新を行う前に、本文がコンテキストに残っていなければ `.claude/skills/documentation-guidelines/SKILL.md` を読み、内容に従う。
 
-## 4. Git・ブランチ・PR 運用
+## 5. Git・ブランチ・PR 運用
 
-- コミット、ブランチ作成、PR 作成、パッチ作成・納品を行う前に、そのセッション内で未読の場合に限り `.claude/skills/git-workflow/SKILL.md` を読み、内容に従う。
+- コミット、ブランチ作成、PR 作成、パッチ作成・納品を行う前に、本文がコンテキストに残っていなければ `.claude/skills/git-workflow/SKILL.md` を読み、内容に従う。
 
-## 5. 実装方針
+## 6. 実装方針
 
-- コードの実装・変更を行う前に、そのセッション内で未読の場合に限り `.claude/skills/coding-guidelines/SKILL.md` を読み、内容に従う。
+- コードの実装・変更を行う前に、本文がコンテキストに残っていなければ `.claude/skills/coding-guidelines/SKILL.md` を読み、内容に従う。
