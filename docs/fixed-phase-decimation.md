@@ -58,7 +58,7 @@
 ## フィールド順
 
 - [確定] 入力のフィールド順は、`VIDEOINFOHEADER2` の `dwInterlaceFlags` から `VideoInfo::field1_first()` で得る。`AMINTERLACE_IsInterlaced` が立っていなければ `None`、立っていれば `AMINTERLACE_Field1First` の有無を `Some(true)` または `Some(false)` で返す。`VIDEOINFOHEADER` では常に `None`。入力型を設定するたびに、トレースへ `interlace=` と `field1First=` が出る。
-- [未確認] `AMINTERLACE_Field1First` を上位フィールド先 (TFF) と読み替えてよいか。上の Microsoft Learn には、先頭フィールドは PAL ではフィールド 1、NTSC ではフィールド 2 とあり、フラグだけでは上下が決まらない。LAV Video が実際にどう設定するかも、この試作では確かめていない。
+- [未確認] `AMINTERLACE_Field1First` を上位フィールド先 (TFF) と読み替えてよいか。上の Microsoft Learn には、上位フィールドは PAL ではフィールド 1、NTSC ではフィールド 2 とあり、フラグだけでは上下が決まらない。LAV Video が実際にどう設定するかも、この試作では確かめていない。
 - [報告] 試験素材の `SetInputType` は、全試験で `interlace=0x81 field1First=Some(false)` だった。`0x81` は `AMINTERLACE_IsInterlaced` (`0x1`) と `AMINTERLACE_DisplayModeBobOrWeave` (`0x80`) の組で、`AMINTERLACE_Field1First` は立っていない。上の Microsoft Learn の記述に従えば、フィールド 2 先は NTSC では上位フィールド先と読める [仮説]。他の素材では未確認。
 - 間引きはフィールド順を使わない。IVTC 本体でも、weave の向きは `c` と `p` の縞量の相対比較で決める方針で、フィールド順を前提にしない (`docs/ivtc-design-options.md`)。
 
