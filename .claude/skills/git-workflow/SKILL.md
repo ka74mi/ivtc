@@ -19,6 +19,7 @@ description: コミット、ブランチ作成、PR 作成、パッチ作成・�
 
 ## 3. パッチの作成・納品
 
+- パッチ作成前に `bash scripts/verify.sh` を通す。
 - 作業成果は `git format-patch` で `.patch` ファイルとして出力し、zip で提供する。
 - パッチファイルの名義には `From: KA74MI <83160799+ka74mi@users.noreply.github.com>` を使用する。
 
