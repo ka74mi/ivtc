@@ -63,6 +63,7 @@ if ! has_toolchain; then
     export PATH="${prefix}/bin:${PATH}"
 fi
 
+bash scripts/check-worklog.sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked --target "$target" -- -D warnings
 cargo test -p ivtc-core -p ivtc-cli -p xtask --locked
