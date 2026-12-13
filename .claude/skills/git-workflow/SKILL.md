@@ -33,6 +33,7 @@ git am @(Get-ChildItem -Filter 000*.patch | Sort-Object Name | ForEach-Object Na
 Remove-Item 000*.patch &&
 git push -u origin HEAD &&
 gh pr create --title "{TYPE}: {DESCRIPTION}" --body "{PR_BODY}" &&
+Start-Sleep -Seconds 10 &&
 gh pr checks --watch &&
 gh pr merge --squash --delete-branch &&
 git fetch --prune

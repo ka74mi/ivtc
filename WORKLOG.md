@@ -1,6 +1,6 @@
 # WORKLOG
 
-最終更新: 2026-12-12
+最終更新: 2026-12-13
 
 凡例:
 
@@ -24,40 +24,14 @@
 - 既存の VapourSynth C++ 版 IVTC (日本の地上波アニメ向け、24p 間引き + Weave) を、VapourSynth 非依存の Rust 製 DirectShow DMO として作り直す。
 - 開発方針: 先にパススルー DMO を完成させて実機で確認する。その後、解析・ケイデンス検出・Weave を `ivtc-core` へ段階的に移植する。縞検出ロジックは差し替え可能な構造にする。
 
-## 2. 構成 (ワークスペース)
-
-- `crates/ivtc-core`: 純 Rust、DirectShow 非依存のコア ライブラリ。
-  - `nv12`、`video_info`: フレームと映像情報。
-  - `delay_queue`、`passthrough`: 遅延パススルー。
-  - `decimate`: 固定位相の間引きと、出力タイムスタンプの方式 (試作)。
-  - `features`: 縞量と差分の特徴量。
-  - `synth`、`eval`、`decision`: 3:2・2:2 の疑似データ生成器、判定結果の評価器、判定結果の型と何もしないベースライン。
-  - `features_csv`: `ivtc-cli dump` の CSV の読み込み。
-- `crates/ivtc-dmo` (cdylib): DMO 本体。COM の手書き実装、レジストリ登録 (`VIDEO_EFFECT`、NV12 入出力)、トレース機能を含む。
-- `crates/ivtc-cli`: 解析用 CLI。`dump` が NV12 の raw を標準入力から読み、フレームごとの特徴量を CSV で出力する。IVTC の判定は含まない。仕様は `docs/ivtc-cli-dump.md`。
-- `crates/xtask`: ビルド・登録・トレース制御のタスク ランナー。サブコマンドは `build`、`register`、`unregister`、`reinstall`、`check`、`trace-on [path|debug]`、`trace-off`。
-- 実機で使う環境変数:
-
-| 環境変数 | 内容 | 値 | 未設定の場合 |
-| --- | --- | --- | --- |
-| `PLAYBACK_IVTC_DELAY` | 遅延パススルーの遅延フレーム数 | フレーム数 | `0` |
-| `PLAYBACK_IVTC_DECIMATE` | 間引き試作で落とす位相 | `0`〜`4` | 間引かない |
-| `PLAYBACK_IVTC_TIMESTAMPS` | 間引き試作の出力タイムスタンプの方式 | `keep`、`regrid` | `regrid` |
-| `PLAYBACK_IVTC_TRACE` | トレースの出力先 | ファイル パス、`debug` | レジストリの値を参照 |
-
-  - 間引き試作の仕様は `docs/fixed-phase-decimation.md`。
-  - `PLAYBACK_IVTC_TRACE` が未設定の場合は、HKLM `SOFTWARE\PlaybackIVTC` の `Trace` を参照する。
-  - `cargo xtask trace-on` で出力先を省略すると、`%PUBLIC%\PlaybackIVTC\trace.log` が設定される。
-  - ログは追記されるため、測定のたびに事前に削除する。
-
-## 3. 現在進行中の作業
+## 2. 現在進行中の作業
 
 - 目的: 実動画と疑似データの解析結果に基づいて、IVTC ロジックの設計を確定する。
 - 進め方: [報告] 2026-12-08 から、ユーザーの指示で未解決事項を 1 つずつ検討している。
 - 資料:
   - 設計の候補と決定事項: `docs/ivtc-design-options.md`。
   - 評価器の仕様と、試作映像 v2・v3 の合格基準: `docs/synthetic-evaluation.md`。
-  - 解析結果: 「5. 参考資料」。
+  - 解析結果: 「4. 参考資料」。
 - 進捗:
   - [決定] 間引きは、位相の予測を主とし、重複の証拠で予測を検証・修正する。
   - [決定] 出力タイムスタンプは、24000/1001 の間隔に付け直す。
@@ -106,7 +80,7 @@
     - [未確認] 試作映像 v2 と v3 には、2:2 の静止区間、実際のアニメの絵柄、ノイズ、フェードが含まれていない。
     - [未確認] 民放連技術規準 T031 と T035 に、映像の cadence の記載があるか (`docs/ivtc-design-options.md` の前提)。
 
-## 4. 次のステップ
+## 3. 次のステップ
 
 1. 実動画の解析結果から設計を確定し、結論を `docs/ivtc-design-options.md` の「決定事項」に記載する。
    - 進め方: 実動画の解析結果を増やしたうえで、ユーザーの指示に従い、次の 3 つを 1 つずつ決定する。
@@ -120,7 +94,7 @@
    - 完了の判断基準: 上記 3 つの結論が出ていること。
 2. 確定した設計に基づいて、`ivtc-core` に IVTC の位相推定、weave の候補の選択、間引きを実装し、疑似データと試作映像 v2 で採点する。
 
-## 5. 参考資料
+## 4. 参考資料
 
 作業内容に応じて必要なものだけ参照する。
 
