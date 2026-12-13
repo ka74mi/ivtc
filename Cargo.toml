@@ -33,3 +33,6 @@ windows = { version = "=0.62.2", features = [
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "warn"
+
+[workspace.lints.clippy]
+allow_attributes = "deny"
