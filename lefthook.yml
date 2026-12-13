@@ -2,3 +2,8 @@ pre-commit:
   jobs:
     - name: betterleaks
       run: betterleaks git --staged --redact --verbose
+
+pre-applypatch:
+  jobs:
+    - name: betterleaks
+      run: betterleaks git --staged --redact --verbose
