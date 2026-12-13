@@ -25,14 +25,15 @@ description: コミット、ブランチ作成、PR 作成、パッチ作成・�
 
 ## 4. 作業手順の提示
 
-- 一連の手順を、実行順に沿って以下の例のように 1 つのコードブロックにまとめて提示する。
+- 一連の手順を、実行順に沿って以下の例のように `&&` でつないだ 1 つのコードブロックにまとめて提示する。
 
 ```powershell
-git switch -c {BRANCH_NAME}
-git am @(Get-ChildItem -Filter 000*.patch | Sort-Object Name | ForEach-Object Name)
-Remove-Item 000*.patch
-git push -u origin HEAD
-gh pr create --title "{TYPE}: {DESCRIPTION}" --body "{PR_BODY}"
-gh pr checks --watch
-gh pr merge --squash --delete-branch && git fetch --prune
+git switch -c {BRANCH_NAME} &&
+git am @(Get-ChildItem -Filter 000*.patch | Sort-Object Name | ForEach-Object Name) &&
+Remove-Item 000*.patch &&
+git push -u origin HEAD &&
+gh pr create --title "{TYPE}: {DESCRIPTION}" --body "{PR_BODY}" &&
+gh pr checks --watch &&
+gh pr merge --squash --delete-branch &&
+git fetch --prune
 ```
