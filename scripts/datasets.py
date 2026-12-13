@@ -46,8 +46,12 @@ PHASE = {
     'A': 'A.csv',
     'honpen-to-cm': 'honpen-to-cm.csv',
     'cm-to-honpen': 'cm-to-honpen.csv',
+    'v1': 'mixed-cadence.csv',
     'v2': 'mixed-cadence-v2.csv',
     'v3': 'test_mouth_v3.csv',
+    'yukkuri': 'yukkuri.csv',
+    'low-motion-honpen': 'low-motion-honpen.csv',
+    'low-motion-cm': 'low-motion-cm.csv',
 }
 
 
@@ -80,8 +84,5 @@ def phase_datasets(data_dir):
     result = {}
     for name, file in PHASE.items():
         rows = load_rows(data_dir, file)
-        spans = SPANS[file]
-        if name in ('honpen-to-cm', 'cm-to-honpen'):
-            spans = [span for span in spans if span[2] != TT]
-        result[name] = (rows, spans_labels(len(rows), spans), SC_ANNOTATIONS.get(file))
+        result[name] = (rows, spans_labels(len(rows), SPANS[file]), SC_ANNOTATIONS.get(file))
     return result

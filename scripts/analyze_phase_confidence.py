@@ -4,7 +4,7 @@ from pathlib import Path
 from datasets import SYNTH, TT, boundaries, phase_datasets
 from phase_estimator import DEFAULT, WINDOW, assign_segments, detect_sc, evaluate, event_stream, fmt, run
 
-SYNTH_PHASE = {name: SYNTH[name] for name in ('v2', 'v3')}
+SYNTH_PHASE = {name: SYNTH[name] for name in ('v1', 'v2', 'v3')}
 
 
 def report_data(data):
@@ -104,7 +104,7 @@ def frame_runs(indexes):
 
 def report_positions(data):
     print('[結果7] 誤りなどの位置 (初期値、SC=検出)')
-    for name in ('cm-break', 'v2', 'v3'):
+    for name in ('cm-break', 'v1', 'v2', 'v3'):
         rows, labels, annotated = data[name]
         sc = detect_sc(rows)
         events = event_stream(rows, DEFAULT['T'], DEFAULT['rho'], sc)

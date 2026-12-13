@@ -142,6 +142,8 @@ def main():
     data_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent / 'docs' / 'data'
     labelled = phase_datasets(data_dir)
     files = {name: load_rows(data_dir, name) for name in SPANS}
+    print('[データ] 位相推定の対象: %s' % '、'.join(labelled))
+    print('[データ] 2:2 の誤判定と未判定の対象: %s' % '、'.join(SPANS))
     report('2:2 判定なし', labelled, files, None)
     print('[結果1] 分類の方法 (判定回数 %d)' % COUNT)
     report('weave の選択規則を流用', labelled, files, weave_rule)
