@@ -3,17 +3,18 @@ import sys
 from pathlib import Path
 
 from analyze_still_scene import load
+from datasets import SPANS, SYNTH, TT
 
 DATA = Path(__file__).resolve().parent.parent / 'docs' / 'data'
 VISIBLE = 0.6
 
 
-def phase_truth(start, f):
-    return 'p' if (f - start) % 5 in (2, 3) else 'c'
-
-
 def residue_truth(r, f):
     return 'p' if f % 5 in ((r + 3) % 5, (r + 4) % 5) else 'c'
+
+
+def span_truth(spans):
+    return {f: 'c' if r == TT else residue_truth(r, f) for a, b, r in spans for f in range(a, b + 1)}
 
 
 def label_truth(label):
@@ -35,53 +36,26 @@ def op_ed_labels(text):
 def build_datasets():
     datasets = {}
 
-    rows = load(str(DATA / 'mixed-cadence-v2.csv'))
-    seg = [(0, 301, '32'), (301, 150, '32'), (451, 150, '32'), (601, 120, '22'), (721, 151, '32'),
-           (872, 100, '32'), (972, 100, '32'), (1072, 90, '22'), (1162, 100, '32'), (1262, 120, '22')]
-    truth = {}
-    for start, n, kind in seg:
-        for f in range(start, start + n):
-            truth[f] = 'c' if kind == '22' else phase_truth(start, f)
-    datasets['v2 (台本)'] = (rows, truth, {f for f in range(1162, 1192)})
-
-    rows = load(str(DATA / 'mixed-cadence.csv'))
-    seg = [(0, 300, '32'), (300, 91, '32'), (391, 120, '22'), (511, 301, '32'), (812, 90, '32'), (902, 120, '22')]
-    truth = {}
-    for start, n, kind in seg:
-        for f in range(start, start + n):
-            truth[f] = 'c' if kind == '22' else phase_truth(start, f)
-    datasets['v1 (台本)'] = (rows, truth, set())
-
-    rows = load(str(DATA / 'test_mouth_v3.csv'))
-    seg = [(0, 150, '32'), (150, 150, '32'), (300, 150, '32'), (450, 120, '22'), (570, 150, '32'), (720, 150, '32')]
-    truth = {}
-    for start, n, kind in seg:
-        for f in range(start, start + n):
-            truth[f] = 'c' if kind == '22' else phase_truth(start, f)
-    datasets['v3 口パク (台本)'] = (rows, truth, set())
+    for name, key, excluded in (('v2 (台本)', 'v2', set(range(1162, 1192))), ('v1 (台本)', 'v1', set()), ('v3 口パク (台本)', 'v3', set())):
+        file = SYNTH[key][0]
+        datasets[name] = (load(str(DATA / file)), span_truth(SPANS[file]), excluded)
 
     rows = load(str(DATA / 'yukkuri.csv'))
-    truth = {f: ('p' if f % 5 in (4, 0) else 'c') for f in range(36, 416)}
+    truth = span_truth(SPANS['yukkuri.csv'])
     datasets['yukkuri 静止 (実動画)'] = (rows, {f: t for f, t in truth.items() if f <= 216}, set())
     datasets['yukkuri スクロール (実動画)'] = (rows, {f: t for f, t in truth.items() if f >= 217}, set())
 
     rows = load(str(DATA / 'cm-break.csv'))
     exclude = {150, 151, 301, 751, 1200, 2099, 2549, 2996, 3448, 3899, 4046, 4047}
+    spans = SPANS['cm-break.csv']
+    cm7 = [span for span in spans if span[0] == 3448]
     parts = [
-        ('cm-break 本編 3:2 (実動画)', [(0, 149, 2), (151, 300, 2), (3899, 4045, 3), (4047, 4184, 3)]),
-        ('cm-break CM7 3:2 (実動画)', [(3448, 3898, 1)]),
+        ('cm-break 本編 3:2 (実動画)', [span for span in spans if span[2] != TT and span not in cm7]),
+        ('cm-break CM7 3:2 (実動画)', cm7),
+        ('cm-break CM 2:2 (実動画)', [span for span in spans if span[2] == TT]),
     ]
-    for name, spans in parts:
-        truth = {}
-        for a, b, r in spans:
-            for f in range(a, b + 1):
-                truth[f] = residue_truth(r, f)
-        datasets[name] = (rows, truth, exclude)
-    truth = {}
-    for a, b in [(301, 750), (751, 1199), (2099, 2548), (2549, 2995), (2996, 3447)]:
-        for f in range(a, b + 1):
-            truth[f] = 'c'
-    datasets['cm-break CM 2:2 (実動画)'] = (rows, truth, exclude)
+    for name, part in parts:
+        datasets[name] = (rows, span_truth(part), exclude)
 
     for name, labels_line in (('OP', 'OP.csv'), ('ED', 'ED.csv')):
         lines = (DATA / labels_line).read_text(encoding='utf-8').splitlines()
