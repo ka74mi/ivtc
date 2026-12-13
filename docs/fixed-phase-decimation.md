@@ -19,7 +19,7 @@
 実装は `crates/ivtc-core/src/decimate.rs` と `crates/ivtc-core/src/passthrough.rs`。
 
 - [確定] 間引きは遅延キューの出口で行う。位相 `p` は、最初のフレーム (または不連続フラグのついたフレーム) を 0 とした入力フレーム列の位置で、5 枚周期の `p` 番目を落とす。
-- [確定] flush、入力の画面サイズの変更、入力型の解除、不連続フラグのついたフレームで周期を 0 に戻す。
+- [確定] flush、入力の画面サイズの変更、入力メディアタイプの解除、不連続フラグのついたフレームで周期を 0 に戻す。
 - [確定] 落としたフレームに不連続フラグがあれば、次に出力するフレームへ引き継ぐ。
 - [確定] 落とすフレームは、入力の直後に `ProcessInput` が `S_FALSE` (出力なし) を返し、`ProcessOutput` も `S_FALSE` になる。`INCOMPLETE` フラグは、続けて出力できるフレームがあるときだけ立つ。
 - [確定] `PLAYBACK_IVTC_DECIMATE` が無効なときの動作は、間引き導入前と同じ (出力時刻も入力のまま)。
@@ -40,7 +40,7 @@
 
 ## 出力メディアタイプ
 
-間引きが有効なときだけ、`GetOutputType` が入力型を次のように書き換えた型を返す。下流が `SetOutputType` で別の型を指定した場合は、画素の配置が入力と同じであれば、そちらを採用する (従来どおり)。
+間引きが有効なときだけ、`GetOutputType` が入力メディアタイプを次のように書き換えたメディアタイプを返す。下流が `SetOutputType` で別のメディアタイプを指定した場合は、画素の配置が入力と同じであれば、そちらを採用する (従来どおり)。
 
 - `VIDEOINFOHEADER2`: `dwInterlaceFlags` を 0 にし、`AvgTimePerFrame` を 417083 にする。
 - `VIDEOINFOHEADER`: `AvgTimePerFrame` だけを 417083 にする。
@@ -51,13 +51,13 @@
 - `dwInterlaceFlags` の `AMINTERLACE_IsInterlaced` が立っていなければプログレッシブで、他のビットは意味を持たない。Microsoft Learn「VIDEOINFOHEADER2 Structure」(`https://learn.microsoft.com/previous-versions//ms787914(v=vs.85)`、DirectShow 9.0 の旧版ドキュメント、2026-12-07 に確認)。
 - フラグの値は、mingw-w64 の `dvdmedia.h` (`https://android.googlesource.com/toolchain/mingw/+/660e30709964dd21b06241ab1ddf0a60d780c613/mingw-w64-v5.0.0/mingw-w64-headers/direct-x/include/dvdmedia.h`、2026-12-07 に確認) による。`AMINTERLACE_IsInterlaced` は `0x1`、`AMINTERLACE_Field1First` は `0x4`。
 - [確定] `AvgTimePerFrame` の 417083 は、`10000000 × 1001 / 24000` の小数点以下を切り捨てた値。
-- [確定] 書き換えの結果は、`video_info::tests` と、`ivtc-dmo` の契約テスト (`decimating_dmo_offers_a_progressive_output_type_at_24000_1001`) が期待する。ただし契約テストは Linux では実行できず、Windows で未実行 [未確認]。
-- [報告] DMO Wrapper と EVR は、書き換えた出力型を受け入れた (`GetOutputType` から `SetOutputType` の間にエラーはなかった。詳細は「検証結果」)。
+- [確定] 出力メディアタイプの書き換えは、`ivtc-core` の `video_info::tests` と、`ivtc-dmo` の `decimating_dmo_offers_a_progressive_output_type_at_24000_1001` で検証する。`ivtc-dmo` のテストは Windows の CI で実行する。
+- [報告] DMO Wrapper と EVR は、書き換えた出力メディアタイプを受け入れた (`GetOutputType` から `SetOutputType` の間にエラーはなかった。詳細は「検証結果」)。
 - [未確認] EVR が出力をプログレッシブとして扱ったか。確認したのは、統計表示のフレームレートが約 23.976 になったことだけ。
 
 ## フィールド順
 
-- [確定] 入力のフィールド順は、`VIDEOINFOHEADER2` の `dwInterlaceFlags` から `VideoInfo::field1_first()` で得る。`AMINTERLACE_IsInterlaced` が立っていなければ `None`、立っていれば `AMINTERLACE_Field1First` の有無を `Some(true)` または `Some(false)` で返す。`VIDEOINFOHEADER` では常に `None`。入力型を設定するたびに、トレースへ `interlace=` と `field1First=` が出る。
+- [確定] 入力のフィールド順は、`VIDEOINFOHEADER2` の `dwInterlaceFlags` から `VideoInfo::field1_first()` で得る。`AMINTERLACE_IsInterlaced` が立っていなければ `None`、立っていれば `AMINTERLACE_Field1First` の有無を `Some(true)` または `Some(false)` で返す。`VIDEOINFOHEADER` では常に `None`。入力メディアタイプを設定するたびに、トレースへ `interlace=` と `field1First=` が出る。
 - [未確認] `AMINTERLACE_Field1First` を上位フィールド先 (TFF) と読み替えてよいか。上の Microsoft Learn には、上位フィールドは PAL ではフィールド 1、NTSC ではフィールド 2 とあり、フラグだけでは上下が決まらない。LAV Video が実際にどう設定するかも、この試作では確かめていない。
 - [報告] 試験素材の `SetInputType` は、全試験で `interlace=0x81 field1First=Some(false)` だった。`0x81` は `AMINTERLACE_IsInterlaced` (`0x1`) と `AMINTERLACE_DisplayModeBobOrWeave` (`0x80`) の組で、`AMINTERLACE_Field1First` は立っていない。上の Microsoft Learn の記述に従えば、フィールド 2 先は NTSC では上位フィールド先と読める [仮説]。他の素材では未確認。
 - 間引きはフィールド順を使わない。IVTC 本体でも、weave の向きは `c` と `p` の縞量の相対比較で決める方針で、フィールド順を前提にしない (`docs/ivtc-design-options.md`)。
@@ -67,7 +67,7 @@
 ### 前提条件
 
 - Windows 実機で、管理者権限の PowerShell を使える。
-- このブランチを取り込んだ最新のリポジトリで、`cargo xtask check` が通る。契約テスト 4 本の追加分もここで初めて実行される。
+- このブランチを取り込んだ最新のリポジトリで、`cargo xtask check` が通る。
 - 位相が一定の区間を含む、3:2 プルダウンの本編 M2TS (数分)。シークせず、先頭から通して再生する (シークで周期が 0 に戻り、位相の意味が変わるため)。
 - MPC-HC の外部フィルターに `PlaybackIVTC DMO` を追加し、優先して使う設定にしてある (MPC-HC が DMO を外部フィルターとして扱う点は `docs/mpc-hc-dmo-notes.md`。メニューの名称は MPC-HC の版で異なる)。
 
@@ -107,9 +107,9 @@
 | 動きの等間隔 | [報告] 等間隔に見えた組み合わせは、`keep` と `regrid` のどちらでも位相 4 の 1 通りだけだった。縞が目立ち、判別しにくかった |
 | `keep` と `regrid` の滑らかさ | [報告] 違いを識別できなかった |
 | A/V 同期 | [報告] どちらの方式でも、数分の再生で音のずれはなかった |
-| 出力型 | [報告] `regrid` の位相 0 から 4 の全 5 通りで `417083` を観測した。`DMO_E_TYPE_NOT_ACCEPTED` などのエラーは、環境変数なしを含む全試験で出なかった。統計表示 (`Ctrl+J`) のフレームレートは、間引きありで約 23.976、環境変数なしで 29.97 だった |
+| 出力メディアタイプ | [報告] `regrid` の位相 0 から 4 の全 5 通りで `417083` を観測した。`DMO_E_TYPE_NOT_ACCEPTED` などのエラーは、環境変数なしを含む全試験で出なかった。統計表示 (`Ctrl+J`) のフレームレートは、間引きありで約 23.976、環境変数なしで 29.97 だった |
 | 取り直し | [報告] 環境変数なしを含む全試験で `resyncs=0` のままだった |
-| 入力型 | [報告] 全試験で `interlace=0x81 field1First=Some(false)` だった |
+| 入力メディアタイプ | [報告] 全試験で `interlace=0x81 field1First=Some(false)` だった |
 
 解釈と限界:
 
@@ -117,7 +117,8 @@
 - 出力時刻は、トレースの上では 2 方式で設計どおりに異なっていた (下の「出力時刻のトレース」)。それでも目視では違いを識別できなかった。[未確認] その理由。縞が目立ったこと、EVR が提示の時刻を調整したこと、違いが小さいことのどれが効いたかは分からない。
 - [未確認] 滑らかさは目視だけで、EVR の統計などによる定量的な比較はない。
 - [未確認] 素材は 1 本で、位相が一定の区間だけ。CM、位相のずれ、シーク後の再生は試していない。
-- [未確認] `ivtc-dmo` の契約テスト (`cargo xtask check`) の実行結果の報告はない。DMO のビルドと再生は Windows 実機で動作した。
+- [確定] `ivtc-dmo` の COM インターフェースの動作を検証するテストは、2026-12-13 に Windows の CI で成功した。
+- [報告] DMO のビルドと再生は、Windows 実機で動作した。
 
 ### 出力時刻のトレース
 
