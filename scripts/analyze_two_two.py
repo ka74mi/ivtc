@@ -1,29 +1,13 @@
 import sys
 from pathlib import Path
 
-from analyze_phase_confidence import DEFAULT, WINDOW, assign_segments, datasets, detect_sc, event_stream, fmt, run, tally, to_list
-from analyze_still_scene import load
 from analyze_weave_selection import choose_relative, d_of
+from datasets import SPANS, TT, load_rows, phase_datasets
+from phase_estimator import DEFAULT, WINDOW, assign_segments, detect_sc, event_stream, fmt, run, tally
 
 A, B = 0.15, 0.10
 VISIBLE = 0.6
 COUNT = 8
-
-SPANS = {
-    'mixed-cadence.csv': [(0, 299, 3), (300, 390, 3), (391, 510, 2), (511, 811, 3), (812, 901, 3), (902, 1021, 2)],
-    'mixed-cadence-v2.csv': [(0, 300, 3), (301, 450, 3), (451, 600, 3), (601, 720, 2), (721, 871, 3), (872, 971, 3), (972, 1071, 3), (1072, 1161, 2), (1162, 1261, 3), (1262, 1381, 2)],
-    'test_mouth_v3.csv': [(0, 149, 3), (150, 299, 3), (300, 449, 3), (450, 569, 2), (570, 719, 3), (720, 869, 3)],
-    'cm-break.csv': [(0, 149, 3), (151, 300, 3), (301, 750, 2), (751, 1199, 2), (2099, 2548, 2), (2549, 2995, 2), (2996, 3447, 2), (3448, 3898, 3), (3899, 4045, 3), (4047, 4184, 3)],
-    'honpen-to-cm.csv': [(0, 232, 3), (234, 323, 3), (324, 597, 2)],
-    'cm-to-honpen.csv': [(160, 311, 2), (312, 591, 3)],
-    'out.csv': [(142, 593, 3)],
-    'A.csv': [(0, 137, 3), (139, 597, 3)],
-    'yukkuri.csv': [(36, 415, 3)],
-    '1920-honpen.csv': [(0, 599, 3)],
-    '1440-honpen.csv': [(0, 599, 3)],
-    'low-motion-honpen.csv': [(0, 895, 3)],
-    'low-motion-cm.csv': [(14, 440, 2)],
-}
 
 SECTIONS = {
     'low-motion-honpen.csv': [(0, 175), (177, 466), (468, 518), (519, 576), (578, 658), (659, 716), (718, 880), (882, 895)],
@@ -116,7 +100,7 @@ def report(title, labelled, files, classify, count=COUNT, reset=True):
         marked = flags(rows, sc, classify, count, reset)
         for a, b, cadence in spans:
             frames = range(a, min(b, len(rows) - 1) + 1)
-            if cadence == 3:
+            if cadence != TT:
                 false[name] = false.get(name, 0) + sum(marked[f] for f in frames)
                 longest = max(longest, longest_ox(rows, sc, classify, (a, b)))
             else:
@@ -156,8 +140,8 @@ def report_sections(files):
 
 def main():
     data_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent / 'docs' / 'data'
-    labelled = datasets(data_dir)
-    files = {name: to_list(load(str(data_dir / name))) for name in SPANS}
+    labelled = phase_datasets(data_dir)
+    files = {name: load_rows(data_dir, name) for name in SPANS}
     report('2:2 判定なし', labelled, files, None)
     print('[結果1] 分類の方法 (判定回数 %d)' % COUNT)
     report('weave の選択規則を流用', labelled, files, weave_rule)

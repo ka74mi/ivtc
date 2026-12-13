@@ -21,7 +21,7 @@
 
 ### 方法
 
-推定器は、フレームごとに次を行う。実装は `scripts/analyze_phase_confidence.py`。
+推定器は、フレームごとに次を行う。実装は `scripts/phase_estimator.py`。
 
 - 縞のイベント: c の max と p の max のうち、一方だけがしきい値を超えたフレーム。c なら `r` の候補は 2 つ、p ならもう 2 つ (`candidate_phases`)。両方が超えたフレームと、SC のフレームは使わない。
 - しきい値: 床の ρ 倍と、0.6 の大きい方。床は、直前 20 フレームの c の max の中央値と、p の max の中央値の、小さい方 (最初の 5 フレームは 0.6 だけ)。
@@ -124,7 +124,7 @@
 ### 再現方法
 
 - CSV の一致の確認: `cd docs/data && sha256sum -c SHA256SUMS`。
-- 実行: `python3 scripts/analyze_phase_confidence.py docs/data` (Python 3.10 以上、標準ライブラリのみ。`scripts/analyze_still_scene.py` の関数を使う)。
+- 実行: `python3 scripts/analyze_phase_confidence.py docs/data` (Python 3.10 以上、標準ライブラリのみ。推定器は `scripts/phase_estimator.py`、対象データの定義は `scripts/datasets.py`)。
 - 出力の見出しと、本ドキュメントの数値の対応:
 
 | 出力の見出し | 本ドキュメントの数値 |

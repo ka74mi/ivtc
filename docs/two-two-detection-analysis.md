@@ -7,7 +7,7 @@
 ### 対象データ
 
 - `docs/phase-confidence-analysis.md` の 7 データ。位相推定の集計に使う。
-- 3:2 と 2:2 の区間が分かる CSV。2:2 の誤判定と未判定の集計に使う。区間の一覧は `scripts/analyze_two_two.py` の `SPANS` にある。
+- 3:2 と 2:2 の区間が分かる CSV。2:2 の誤判定と未判定の集計に使う。区間の一覧は `scripts/datasets.py` の `SPANS` にある。
 - 追加した 2 データ。どちらも 1440x1080、TFF、`--coring` は既定。cadence は madVR の表示による [報告]。区間の内容は各 CSV の先頭のメモにある。
   - `docs/data/low-motion-honpen.csv`: 動きが小さい区間を含む 3:2 の本編。896 フレーム。
   - `docs/data/low-motion-cm.csv`: 動きが小さい区間を含む 2:2 の CM。441 フレーム。frame 0〜13 は別の映像のため、区間の集計に含めない。
