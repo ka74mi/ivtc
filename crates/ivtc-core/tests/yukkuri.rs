@@ -2,6 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use ivtc_core::decision::passthrough;
+use ivtc_core::detector::detect;
 use ivtc_core::eval::{PhaseLock, Report, evaluate};
 use ivtc_core::features::FrameFeatures;
 use ivtc_core::features_csv::parse;
@@ -120,5 +121,25 @@ fn doing_nothing_scores_the_baseline_of_the_scroll() {
             lost_sources: 0,
             phase_locks: vec![unlocked(PAN_SEGMENT)],
         }
+    );
+}
+
+#[test]
+fn detector_meets_the_acceptance_criteria() {
+    let truth = truth(&yukkuri_script()).unwrap();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/data/yukkuri.csv");
+    let all = detect(&parse(&fs::read_to_string(path).unwrap()).unwrap());
+    let decisions = &all[FIRST_FRAME..FIRST_FRAME + truth.len()];
+    assert_eq!(evaluate(&truth, decisions).unwrap().lost_sources, 0);
+    let report = evaluate(&only_pan(&truth, &truth), &only_pan(&truth, decisions)).unwrap();
+    assert!(report.combed_kept <= 2, "{report:?}");
+    assert!(report.duplicate_outputs <= 1, "{report:?}");
+    assert!(report.weave_mismatches <= 2, "{report:?}");
+    assert!(
+        report
+            .phase_locks
+            .iter()
+            .all(|l| l.frames.is_some_and(|n| n <= 5)),
+        "{report:?}"
     );
 }

@@ -1,6 +1,7 @@
 pub mod decimate;
 pub mod decision;
 pub mod delay_queue;
+pub mod detector;
 pub mod eval;
 pub mod features;
 pub mod features_csv;

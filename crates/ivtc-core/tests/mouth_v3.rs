@@ -2,6 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use ivtc_core::decision::passthrough;
+use ivtc_core::detector::detect;
 use ivtc_core::eval::{PhaseLock, Report, evaluate};
 use ivtc_core::features::FrameFeatures;
 use ivtc_core::features_csv::parse;
@@ -142,5 +143,26 @@ fn baseline_without_the_two_frame_mouth_segment() {
             lost_sources: 0,
             phase_locks: [0, 1, 2, 5].map(unlocked).to_vec(),
         }
+    );
+}
+
+#[test]
+fn detector_meets_the_acceptance_criteria() {
+    let truth = truth(&v3_script()).unwrap();
+    let decisions = detect(&load_features());
+    assert_eq!(evaluate(&truth, &decisions).unwrap().lost_sources, 0);
+    let report = evaluate(
+        &without_two_frame_mouth(&truth, &truth),
+        &without_two_frame_mouth(&truth, &decisions),
+    )
+    .unwrap();
+    assert!(report.combed_kept <= 13, "{report:?}");
+    assert!(report.duplicate_outputs <= 20, "{report:?}");
+    assert!(
+        report
+            .phase_locks
+            .iter()
+            .all(|l| l.frames.is_some_and(|n| n <= 26)),
+        "{report:?}"
     );
 }
