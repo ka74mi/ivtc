@@ -6,7 +6,7 @@ IVTC の判定ロジックを、実動画に頼らず機械的に評価するた
 
 ### 目的
 
-- 実動画の解析 (`docs/op-ed-feature-analysis.md` ほか) の正解は、OP / ED の 65 フレームを除き、縞のイベントから位相を決めて検証する形で、循環した評価になる (各ドキュメントの「限界」)。
+- 実動画の解析の正解は、縞のイベントから位相を決めて検証する形で、循環した評価になる (各ドキュメントの「限界」)。
 - 3:2 プルダウンは 4 枚のプログレッシブ画像から人工的に作れるため、位相・weave の向き・ダブりの正解が完全に分かるデータを任意に作れる。
 
 ### 疑似データの台本
@@ -62,7 +62,7 @@ IVTC の判定ロジックを、実動画に頼らず機械的に評価するた
 
 実行: `cargo test -p ivtc-core --test synth --test eval --test features_csv --test mixed_cadence_v2`
 
-- [確定] 生成器の画像を `analyze_frame` に通すと、tff・bff の両方で、位相 2 と 3 のフレームだけ `comb_c` に縞が出て `comb_p` は 0、位相 2 で `sad_fs` が 0、位相 4 で `sad_ss` が 0 になる。実動画の解析 (`docs/op-ed-feature-analysis.md`) で見えている 3:2 の特徴と同じである (`tests/synth.rs`)。
+- [確定] 生成器の画像を `analyze_frame` に通すと、tff・bff の両方で、位相 2 と 3 のフレームだけ `comb_c` に縞が出て `comb_p` は 0、位相 2 で `sad_fs` が 0、位相 4 で `sad_ss` が 0 になる。3:2 の特徴と一致する (`tests/synth.rs`)。
 - [確定] 2:2 と静止画では縞が出ない (`tests/synth.rs`)。
 - [確定] `Mouth` の正解は、先フィールドと後フィールドで口の状態が違うフレームだけが、先後で違う絵になる。生成した画像では、口を開け閉めしたときに違うのは口の領域の画素だけで、縞は口の領域の行に 1 行おきに出る。`runs` が空、奇数個、0 を含むときは `InvalidMouth` になる (`tests/synth.rs`)。
 - [確定] 正解をそのまま判定に使うと全指標が 0 (`phase_locks` は 0)、何もしない判定 (`decision::passthrough`) では 3:2 の 20 フレームに対して `weave_mismatches` と `combed_kept` が 8、`duplicate_outputs` が 4 になる (`tests/eval.rs`)。
