@@ -1,4 +1,6 @@
 use ivtc_core::decision::{Weave, passthrough};
+use ivtc_core::detector::detect;
+use ivtc_core::eval::evaluate;
 use ivtc_core::features::{FieldOrder, FrameFeatures, analyze_frame};
 use ivtc_core::nv12::Nv12Layout;
 use ivtc_core::synth::{Cadence, Motion, Segment, SynthError, SynthFrame, generate, truth};
@@ -261,4 +263,39 @@ fn rejects_invalid_mouth_runs() {
         let script = [segment(Cadence::TwoTwo, Motion::Mouth { runs }, 4)];
         assert_eq!(truth(&script), Err(SynthError::InvalidMouth));
     }
+}
+
+#[test]
+fn detector_removes_the_pulldown_from_rendered_frames_after_locking() {
+    let script = [segment(Cadence::ThreeTwo { phase: 0 }, pan(), 60)];
+    for order in ORDERS {
+        let frames = generate(&layout(), order, &script).unwrap();
+        let truth: Vec<_> = frames.iter().map(|f| f.truth).collect();
+        let report = evaluate(&truth, &detect(&features(order, &frames))).unwrap();
+        assert_eq!(report.combed_kept, 0, "{report:?}");
+        assert_eq!(report.lost_sources, 0, "{report:?}");
+        assert!(report.duplicate_outputs <= 5, "{report:?}");
+        assert!(
+            report.phase_locks[0].frames.is_some_and(|n| n <= 26),
+            "{report:?}"
+        );
+    }
+}
+
+#[test]
+fn detector_loses_sources_while_a_stale_phase_remains() {
+    let script = [
+        segment(Cadence::ThreeTwo { phase: 0 }, pan(), 100),
+        Segment {
+            start: 1000,
+            ..segment(Cadence::ThreeTwo { phase: 1 }, pan(), 100)
+        },
+    ];
+    let order = FieldOrder::TopFirst;
+    let frames = generate(&layout(), order, &script).unwrap();
+    let truth: Vec<_> = frames.iter().map(|f| f.truth).collect();
+    let report = evaluate(&truth, &detect(&features(order, &frames))).unwrap();
+    assert_eq!(report.combed_kept, 0, "{report:?}");
+    assert_eq!(report.lost_sources, 10, "{report:?}");
+    assert_eq!(report.phase_locks[1].frames, Some(48), "{report:?}");
 }
