@@ -2,6 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use ivtc_core::decision::passthrough;
+use ivtc_core::detector::{LOOKAHEAD, detect};
 use ivtc_core::eval::{PhaseLock, Report, evaluate};
 use ivtc_core::features::FrameFeatures;
 use ivtc_core::features_csv::parse;
@@ -13,6 +14,7 @@ const THREE_TWO: [bool; 10] = [
 ];
 const STILL_SEGMENT: usize = 8;
 const STILL_FRAMES: usize = 30;
+const TRAILING_UNLOCKED_SEGMENTS: [usize; 2] = [6, 8];
 const WINDOW_RADIUS: usize = 2;
 
 fn v2_script() -> Vec<Segment> {
@@ -100,4 +102,32 @@ fn doing_nothing_scores_the_baseline() {
             phase_locks: [0, 1, 2, 4, 5, 6, 8].map(unlocked).to_vec(),
         }
     );
+}
+
+#[test]
+fn detector_meets_the_acceptance_criteria() {
+    let truth = truth(&v2_script()).unwrap();
+    let report = evaluate(&truth, &detect(&load_features())).unwrap();
+    assert_eq!(report.lost_sources, 0, "{report:?}");
+    assert!(report.combed_kept <= 14, "{report:?}");
+    assert!(report.weave_mismatches <= 14, "{report:?}");
+    assert!(report.duplicate_outputs <= 7, "{report:?}");
+    for lock in &report.phase_locks {
+        if TRAILING_UNLOCKED_SEGMENTS.contains(&lock.segment) {
+            assert_eq!(lock.frames, None, "{report:?}");
+        } else {
+            assert!(lock.frames.is_some_and(|n| n <= 5), "{report:?}");
+        }
+    }
+}
+
+#[test]
+fn decisions_need_no_more_than_the_lookahead() {
+    let features = load_features();
+    let full = detect(&features);
+    assert_eq!(full.len(), features.len());
+    for (i, decision) in full.iter().enumerate() {
+        let end = features.len().min(i + LOOKAHEAD + 1);
+        assert_eq!(detect(&features[..end])[i], *decision, "frame {i}");
+    }
 }

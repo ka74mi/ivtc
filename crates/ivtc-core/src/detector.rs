@@ -27,6 +27,7 @@ const SCORE_CAP: f64 = 16.0;
 const LOCK_MARGIN: f64 = 4.0;
 
 const TWO_TWO_COUNT: usize = 8;
+const MIN_DROP_GAP: usize = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Comb {
@@ -37,6 +38,7 @@ enum Comb {
 struct Pending {
     index: usize,
     weave: Weave,
+    state: Option<usize>,
     lock: Option<Option<usize>>,
     two_two: bool,
 }
@@ -53,6 +55,7 @@ pub struct Detector {
     run_count: usize,
     two_two: bool,
     pending: VecDeque<Pending>,
+    last_drop: Option<usize>,
 }
 
 fn difference(c: f64, p: f64) -> f64 {
@@ -131,6 +134,7 @@ impl Detector {
         self.pending.push_back(Pending {
             index,
             weave: weave(features),
+            state: self.lock,
             lock: None,
             two_two: false,
         });
@@ -216,7 +220,10 @@ impl Detector {
         }
         if kind == Some(Comb::Previous) {
             self.run_count += 1;
-            self.two_two |= self.run_count >= TWO_TWO_COUNT;
+            if !self.two_two && self.run_count >= TWO_TWO_COUNT {
+                self.two_two = true;
+                self.finalize_before_run();
+            }
         }
         if self.two_two {
             for frame in self.pending.iter_mut().rev() {
@@ -235,15 +242,33 @@ impl Detector {
         }
     }
 
+    fn finalize_before_run(&mut self) {
+        let start = self.run_start;
+        let Some(boundary) = self.pending.iter().position(|f| f.index + 1 == start) else {
+            return;
+        };
+        let lock = self.pending[boundary].state;
+        for frame in self.pending.iter_mut().take(boundary + 1) {
+            frame.lock.get_or_insert(lock);
+        }
+    }
+
     fn pop(&mut self) -> Option<Decision> {
         let frame = self.pending.pop_front()?;
         let lock = frame.lock.unwrap_or(self.lock);
         let phase = lock
             .filter(|_| !frame.two_two)
             .map(|r| ((frame.index + PERIOD - 1 - r) % PERIOD) as u8);
+        let drop = phase == Some(DROP_POSITION)
+            && self
+                .last_drop
+                .is_none_or(|last| frame.index - last >= MIN_DROP_GAP);
+        if drop {
+            self.last_drop = Some(frame.index);
+        }
         Some(Decision {
             weave: frame.weave,
-            drop: phase == Some(DROP_POSITION),
+            drop,
             phase,
         })
     }
