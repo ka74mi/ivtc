@@ -25,6 +25,9 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+      - name: WORKLOG.md のサイズ検査
+        shell: bash
+        run: bash scripts/check-worklog.sh
       - name: ツールチェーンのインストール
         # rust-toolchain.toml のチャンネルとコンポーネントを入れる (rustup 1.28 以降は自動で入らない)。
         run: rustup toolchain install
