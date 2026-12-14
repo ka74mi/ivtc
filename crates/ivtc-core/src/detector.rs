@@ -4,6 +4,7 @@ use crate::decision::{Decision, Weave};
 use crate::features::{CombScore, FrameFeatures};
 
 pub const LOOKAHEAD: usize = 31;
+pub const COMB_CORING: u8 = 4;
 
 const PERIOD: usize = 5;
 const DROP_POSITION: u8 = 2;

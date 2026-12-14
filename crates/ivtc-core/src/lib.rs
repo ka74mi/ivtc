@@ -1,3 +1,4 @@
+pub mod compose;
 pub mod decimate;
 pub mod decision;
 pub mod delay_queue;
@@ -5,7 +6,9 @@ pub mod detector;
 pub mod eval;
 pub mod features;
 pub mod features_csv;
+pub mod ivtc;
 pub mod nv12;
 pub mod passthrough;
+pub mod retime;
 pub mod synth;
 pub mod video_info;
