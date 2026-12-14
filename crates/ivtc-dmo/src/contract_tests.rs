@@ -124,11 +124,8 @@ fn create_dmo(delay: usize) -> IMediaObject {
     create_dmo_with(&[("PLAYBACK_IVTC_DELAY", delay.to_string())])
 }
 
-fn create_decimating_dmo(phase: u8, timestamps: &str) -> IMediaObject {
-    create_dmo_with(&[
-        ("PLAYBACK_IVTC_DECIMATE", phase.to_string()),
-        ("PLAYBACK_IVTC_TIMESTAMPS", timestamps.to_string()),
-    ])
+fn create_ivtc_dmo() -> IMediaObject {
+    create_dmo_with(&[("PLAYBACK_IVTC", "1".to_string())])
 }
 
 fn negotiated_dmo(delay: usize) -> IMediaObject {
@@ -366,42 +363,25 @@ fn interlaced_format() -> Vec<u8> {
 }
 
 #[test]
-fn decimation_drops_the_fixed_phase_frame_and_regrids_the_times() {
-    let mo = negotiate(create_decimating_dmo(1, "regrid"));
-    let times = [0i64, 333_667, 667_334, 1_001_001, 1_334_668];
-
-    let first = (push(&mo, 1, times[0]), pull(&mo, &[]));
-    assert_eq!(first.0, S_OK);
-    assert_eq!((first.1.hr, first.1.time), (S_OK, 0));
-    assert_eq!(first.1.bytes, frame(1));
-
-    let dropped = (push(&mo, 2, times[1]), pull(&mo, &[]));
-    assert_eq!((dropped.0, dropped.1.hr), (S_FALSE, S_FALSE));
-
-    for (seed, expected) in [(3u8, 417_083i64), (4, 834_166), (5, 1_251_250)] {
-        let t = times[usize::from(seed) - 1];
-        assert_eq!(push(&mo, seed, t), S_OK);
-        let out = pull(&mo, &[]);
-        assert_eq!(out.hr, S_OK);
-        assert_eq!(out.time, expected);
-        assert_eq!(out.bytes, frame(seed));
+fn ivtc_dmo_holds_frames_and_drains_them_with_their_times() {
+    let mo = negotiate(create_ivtc_dmo());
+    let times = [0i64, 333_667, 667_334];
+    for (seed, time) in (1u8..).zip(times) {
+        assert_eq!(push(&mo, seed, time), S_FALSE);
+        assert_eq!(pull(&mo, &[]).hr, S_FALSE);
     }
-}
-
-#[test]
-fn decimation_with_kept_timestamps_leaves_the_input_times() {
-    let mo = negotiate(create_decimating_dmo(0, "keep"));
-    assert_eq!(push(&mo, 1, 100), S_FALSE);
+    assert_eq!(discontinuity(&mo), S_OK);
+    for time in times {
+        let out = pull(&mo, &[]);
+        assert_eq!((out.hr, out.time), (S_OK, time));
+        assert_eq!(out.bytes.len(), frame_size());
+    }
     assert_eq!(pull(&mo, &[]).hr, S_FALSE);
-    assert_eq!(push(&mo, 2, 200), S_OK);
-    let out = pull(&mo, &[]);
-    assert_eq!((out.hr, out.time), (S_OK, 200));
-    assert_eq!(out.bytes, frame(2));
 }
 
 #[test]
-fn decimating_dmo_offers_a_progressive_output_type_at_24000_1001() {
-    let mo = create_decimating_dmo(0, "regrid");
+fn ivtc_dmo_offers_a_progressive_output_type_at_24000_1001() {
+    let mo = create_ivtc_dmo();
     let mut format = interlaced_format();
     let mt = media_type(&mut format);
     unsafe {

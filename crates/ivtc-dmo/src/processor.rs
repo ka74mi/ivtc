@@ -1,5 +1,8 @@
-use ivtc_core::decimate::{DecimationConfig, OUTPUT_AVG_TIME_PER_FRAME};
+use std::time::Instant;
+
+use ivtc_core::features::FieldOrder;
 use ivtc_core::passthrough::{PassError, Passthrough, SampleMeta};
+use ivtc_core::retime::OUTPUT_AVG_TIME_PER_FRAME;
 use windows::Win32::Foundation::{E_FAIL, E_INVALIDARG};
 use windows::Win32::Media::DxMediaObjects::{
     DMO_E_NOTACCEPTING, DMO_E_TYPE_NOT_ACCEPTED, DMO_E_TYPE_NOT_SET,
@@ -35,14 +38,13 @@ fn map_err(e: PassError) -> HRESULT {
         PassError::PictureMismatch => DMO_E_TYPE_NOT_ACCEPTED,
         PassError::NotAccepting => DMO_E_NOTACCEPTING,
         PassError::ShortInput { .. } | PassError::OutputTooSmall { .. } => E_INVALIDARG,
-        PassError::CopyFailed => E_FAIL,
+        PassError::CopyFailed | PassError::AnalyzeFailed => E_FAIL,
     }
 }
 
 pub(crate) struct Processor {
     input: Option<NegotiatedType>,
     output: Option<NegotiatedType>,
-    decimation: Option<DecimationConfig>,
     core: Passthrough,
 }
 
@@ -52,16 +54,16 @@ impl Processor {
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
             .map_or(0, |n| n.min(DELAY_MAX));
-        let decimation = DecimationConfig::from_settings(
-            std::env::var("PLAYBACK_IVTC_DECIMATE").ok().as_deref(),
-            std::env::var("PLAYBACK_IVTC_TIMESTAMPS").ok().as_deref(),
-        );
-        trace!("Processor::new delay={delay} decimation={decimation:?}");
+        let ivtc = std::env::var("PLAYBACK_IVTC").is_ok_and(|v| v.trim() == "1");
+        trace!("Processor::new delay={delay} ivtc={ivtc}");
         Self {
             input: None,
             output: None,
-            decimation,
-            core: Passthrough::with_decimation(delay, decimation),
+            core: if ivtc {
+                Passthrough::ivtc(FieldOrder::TopFirst)
+            } else {
+                Passthrough::new(delay)
+            },
         }
     }
 
@@ -78,7 +80,7 @@ impl Processor {
             return Ok(output.clone());
         }
         let input = self.input.as_ref().ok_or(DMO_E_TYPE_NOT_SET)?;
-        if self.decimation.is_some() {
+        if self.core.is_ivtc() {
             input.declared_progressive(OUTPUT_AVG_TIME_PER_FRAME)
         } else {
             Ok(input.clone())
@@ -141,10 +143,9 @@ impl Processor {
         let (i, o, d) = self.core.counters();
         let dropped = self.core.flush();
         trace!(
-            "flush: dropped {dropped} queued (in={i} out={o} dropped_total={} decimated={} resyncs={})",
+            "flush: dropped {dropped} queued (in={i} out={o} dropped_total={} decimated={})",
             d + dropped as u64,
-            self.core.decimated(),
-            self.core.resyncs()
+            self.core.decimated()
         );
     }
 
@@ -169,7 +170,9 @@ impl Processor {
             length: (flags & DMO_INPUT_DATA_BUFFERF_TIMELENGTH.0 as u32 != 0).then_some(length),
             discontinuity: flags & DMO_INPUT_DATA_BUFFERF_DISCONTINUITY.0 as u32 != 0,
         };
+        let start = Instant::now();
         let ready = self.core.push(data, meta).map_err(map_err)?;
+        trace!("  push took {} us", start.elapsed().as_micros());
         Ok(if ready {
             Status::Done
         } else {
