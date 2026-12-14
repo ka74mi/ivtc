@@ -17,22 +17,6 @@ def span_truth(spans):
     return {f: 'c' if r == TT else residue_truth(r, f) for a, b, r in spans for f in range(a, b + 1)}
 
 
-def label_truth(label):
-    return 'p' if label == 'I' else 'c'
-
-
-def op_ed_labels(text):
-    labels = []
-    i = 0
-    while i < len(text):
-        if text[i] == '(':
-            i = text.index(')', i) + 1
-            continue
-        labels.append(text[i])
-        i += 1
-    return labels
-
-
 def build_datasets():
     datasets = {}
 
@@ -56,13 +40,6 @@ def build_datasets():
     ]
     for name, part in parts:
         datasets[name] = (rows, span_truth(part), exclude)
-
-    for name, labels_line in (('OP', 'OP.csv'), ('ED', 'ED.csv')):
-        lines = (DATA / labels_line).read_text(encoding='utf-8').splitlines()
-        labels = op_ed_labels(lines[2])
-        rows = load(str(DATA / labels_line))
-        truth = {i: label_truth(l) for i, l in enumerate(labels)}
-        datasets['%s 目視ラベル (実動画)' % name] = (rows, truth, set())
 
     return datasets
 
