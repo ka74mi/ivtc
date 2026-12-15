@@ -2,6 +2,8 @@ use std::collections::VecDeque;
 
 use crate::passthrough::SampleMeta;
 
+pub const OUTPUT_AVG_TIME_PER_FRAME: i64 = 417_083;
+
 const HELD_MAX: usize = 4;
 
 #[derive(Debug)]
@@ -40,6 +42,14 @@ impl<T> Retimer<T> {
             }
         }
         group
+    }
+
+    pub fn len(&self) -> usize {
+        self.held.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.held.is_empty()
     }
 
     pub fn finish(&mut self) -> Vec<(T, SampleMeta)> {

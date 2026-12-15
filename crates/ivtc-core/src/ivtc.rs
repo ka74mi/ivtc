@@ -58,6 +58,10 @@ impl Ivtc {
         Ok(out)
     }
 
+    pub fn held(&self) -> usize {
+        self.waiting.len() + self.retimer.len()
+    }
+
     pub fn finish(&mut self) -> Vec<Picture> {
         let mut out = Vec::new();
         for decision in std::mem::take(&mut self.detector).flush() {

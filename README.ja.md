@@ -21,7 +21,8 @@
     cargo xtask trace-off
 
 環境変数 `PLAYBACK_IVTC_TRACE`(同じ書式)が設定されていればそちらを優先する。
-`PLAYBACK_IVTC_DELAY=N` を設定すると N フレーム遅延のパススルーになる(EOS/Flush検証用)。
+`PLAYBACK_IVTC=1` を設定すると IVTC が有効になる(`docs/ivtc-device-check.md`)。
+未設定はパススルーで、`PLAYBACK_IVTC_DELAY=N` を設定すると N フレーム遅延する(EOS/Flush検証用)。
 
 各行は `[exe名:PID:スレッド]` 付き。`> 名前` は入口、`< 名前 -> HRESULT` は出口。
 入口だけで止まっていればその呼び出しの中でハングしている。

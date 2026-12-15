@@ -1,5 +1,8 @@
-use crate::decimate::{DecimationConfig, Decimator, Verdict};
+use std::collections::VecDeque;
+
 use crate::delay_queue::DelayQueue;
+use crate::features::FieldOrder;
+use crate::ivtc::{Ivtc, Picture};
 use crate::nv12::{Nv12Layout, copy_frame};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -24,6 +27,7 @@ pub enum PassError {
     ShortInput { got: usize, need: usize },
     OutputTooSmall { got: usize, need: usize },
     CopyFailed,
+    AnalyzeFailed,
 }
 
 struct Frame {
@@ -34,55 +38,103 @@ struct Frame {
 
 const POOL_MAX: usize = 8;
 
+struct Converter {
+    order: FieldOrder,
+    active: Option<(Nv12Layout, Ivtc)>,
+    ready: VecDeque<(Nv12Layout, Picture)>,
+}
+
+impl Converter {
+    fn push(
+        &mut self,
+        layout: Nv12Layout,
+        data: Vec<u8>,
+        meta: SampleMeta,
+    ) -> Result<(), PassError> {
+        if self.active.as_ref().is_some_and(|(l, _)| *l != layout) {
+            self.finish();
+        }
+        let order = self.order;
+        let (_, ivtc) = self
+            .active
+            .get_or_insert_with(|| (layout, Ivtc::new(layout, order)));
+        let pictures = ivtc
+            .push(data, meta)
+            .map_err(|_| PassError::AnalyzeFailed)?;
+        self.ready.extend(pictures.into_iter().map(|p| (layout, p)));
+        Ok(())
+    }
+
+    fn finish(&mut self) {
+        if let Some((layout, mut ivtc)) = self.active.take() {
+            self.ready
+                .extend(ivtc.finish().into_iter().map(|p| (layout, p)));
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.active.as_ref().map_or(0, |(_, ivtc)| ivtc.held()) + self.ready.len()
+    }
+
+    fn clear(&mut self) {
+        self.active = None;
+        self.ready.clear();
+    }
+}
+
+enum Engine {
+    Delay(DelayQueue<Frame>),
+    Ivtc(Box<Converter>),
+}
+
 pub struct Passthrough {
     input: Option<Nv12Layout>,
     output: Option<Nv12Layout>,
-    queue: DelayQueue<Frame>,
+    engine: Engine,
     pool: Vec<Vec<u8>>,
     frames_in: u64,
     frames_out: u64,
     frames_dropped: u64,
-    frames_decimated: u64,
-    decimator: Option<Decimator>,
 }
 
 impl Passthrough {
     pub fn new(delay: usize) -> Self {
-        Self::with_decimation(delay, None)
+        Self::with_engine(Engine::Delay(DelayQueue::new(delay)))
     }
 
-    pub fn with_decimation(delay: usize, decimation: Option<DecimationConfig>) -> Self {
+    pub fn ivtc(order: FieldOrder) -> Self {
+        Self::with_engine(Engine::Ivtc(Box::new(Converter {
+            order,
+            active: None,
+            ready: VecDeque::new(),
+        })))
+    }
+
+    fn with_engine(engine: Engine) -> Self {
         Self {
             input: None,
             output: None,
-            queue: DelayQueue::new(delay),
+            engine,
             pool: Vec::new(),
             frames_in: 0,
             frames_out: 0,
             frames_dropped: 0,
-            frames_decimated: 0,
-            decimator: decimation.map(Decimator::new),
         }
     }
 
-    pub fn decimation(&self) -> Option<DecimationConfig> {
-        self.decimator.as_ref().map(Decimator::config)
+    pub fn is_ivtc(&self) -> bool {
+        matches!(self.engine, Engine::Ivtc(_))
     }
 
     pub fn decimated(&self) -> u64 {
-        self.frames_decimated
-    }
-
-    pub fn resyncs(&self) -> u64 {
-        self.decimator.as_ref().map_or(0, Decimator::resyncs)
-    }
-
-    pub fn delay(&self) -> usize {
-        self.queue.delay()
+        self.frames_in - self.frames_out - self.frames_dropped - self.queued() as u64
     }
 
     pub fn queued(&self) -> usize {
-        self.queue.len()
+        match &self.engine {
+            Engine::Delay(queue) => queue.len(),
+            Engine::Ivtc(converter) => converter.len(),
+        }
     }
 
     pub fn counters(&self) -> (u64, u64, u64) {
@@ -151,11 +203,17 @@ impl Passthrough {
 
     pub fn accepts_input(&self) -> Result<bool, PassError> {
         self.both()?;
-        Ok(self.queue.accepts_input())
+        Ok(match &self.engine {
+            Engine::Delay(queue) => queue.accepts_input(),
+            Engine::Ivtc(converter) => converter.ready.is_empty(),
+        })
     }
 
     pub fn has_ready(&self) -> bool {
-        self.queue.has_ready()
+        match &self.engine {
+            Engine::Delay(queue) => queue.has_ready(),
+            Engine::Ivtc(converter) => !converter.ready.is_empty(),
+        }
     }
 
     pub fn output_frame_size(&self) -> Result<usize, PassError> {
@@ -165,11 +223,11 @@ impl Passthrough {
     pub fn push(&mut self, data: &[u8], meta: SampleMeta) -> Result<bool, PassError> {
         let (input, _) = self.both()?;
         let layout = *input;
-        if !self.queue.accepts_input() {
+        if !self.accepts_input()? {
             return Err(PassError::NotAccepting);
         }
         if data.is_empty() {
-            return Ok(self.queue.has_ready());
+            return Ok(self.has_ready());
         }
         let need = layout.frame_size();
         if data.len() < need {
@@ -182,19 +240,21 @@ impl Passthrough {
         let mut buf = self.pool.pop().unwrap_or_default();
         buf.clear();
         buf.extend_from_slice(&data[..need]);
-        self.queue.push(Frame {
-            data: buf,
-            layout,
-            meta,
-        });
+        match &mut self.engine {
+            Engine::Delay(queue) => queue.push(Frame {
+                data: buf,
+                layout,
+                meta,
+            }),
+            Engine::Ivtc(converter) => converter.push(layout, buf, meta)?,
+        }
         self.frames_in += 1;
-        self.settle();
-        Ok(self.queue.has_ready())
+        Ok(self.has_ready())
     }
 
     pub fn pop_into(&mut self, dst: &mut [u8]) -> Result<Option<OutputMeta>, PassError> {
         let output = *self.both()?.1;
-        if !self.queue.has_ready() {
+        if !self.has_ready() {
             return Ok(None);
         }
         let need = output.frame_size();
@@ -204,35 +264,32 @@ impl Passthrough {
                 need,
             });
         }
-        let Some((frame, sample)) = self.next_kept() else {
+        let Some(frame) = self.next_ready() else {
             return Ok(None);
         };
         let copied = copy_frame(&frame.data, &frame.layout, &mut dst[..need], &output);
         self.recycle(frame.data);
         copied.map_err(|_| PassError::CopyFailed)?;
         self.frames_out += 1;
-        self.settle();
         Ok(Some(OutputMeta {
-            sample,
-            more: self.queue.has_ready(),
+            sample: frame.meta,
+            more: self.has_ready(),
         }))
     }
 
     pub fn discard_ready(&mut self) {
-        if let Some(frame) = self.queue.pop_ready() {
-            if let Some(decimator) = self.decimator.as_mut() {
-                decimator.judge(frame.meta);
-            }
+        if let Some(frame) = self.next_ready() {
             self.frames_dropped += 1;
             self.recycle(frame.data);
-            self.settle();
         }
     }
 
     pub fn begin_drain(&mut self) -> Result<(), PassError> {
         self.both()?;
-        self.queue.begin_drain();
-        self.settle();
+        match &mut self.engine {
+            Engine::Delay(queue) => queue.begin_drain(),
+            Engine::Ivtc(converter) => converter.finish(),
+        }
         Ok(())
     }
 
@@ -245,52 +302,27 @@ impl Passthrough {
         self.pool.clear();
     }
 
-    fn next_kept(&mut self) -> Option<(Frame, SampleMeta)> {
-        loop {
-            let frame = self.queue.pop_ready()?;
-            let Some(decimator) = self.decimator.as_mut() else {
-                let meta = frame.meta;
-                return Some((frame, meta));
-            };
-            match decimator.judge(frame.meta) {
-                Verdict::Keep(meta) => return Some((frame, meta)),
-                Verdict::Drop => {
-                    self.frames_decimated += 1;
-                    self.recycle(frame.data);
-                }
-            }
-        }
-    }
-
-    fn settle(&mut self) {
-        loop {
-            let drops = match (self.decimator.as_ref(), self.queue.front_ready()) {
-                (Some(decimator), Some(front)) => decimator.drops_next(front.meta.discontinuity),
-                _ => false,
-            };
-            if !drops {
-                return;
-            }
-            let Some(frame) = self.queue.pop_ready() else {
-                return;
-            };
-            if let Some(decimator) = self.decimator.as_mut() {
-                decimator.judge(frame.meta);
-            }
-            self.frames_decimated += 1;
-            self.recycle(frame.data);
+    fn next_ready(&mut self) -> Option<Frame> {
+        match &mut self.engine {
+            Engine::Delay(queue) => queue.pop_ready(),
+            Engine::Ivtc(converter) => converter.ready.pop_front().map(|(layout, p)| Frame {
+                data: p.data,
+                layout,
+                meta: p.meta,
+            }),
         }
     }
 
     fn discard_queued(&mut self) -> usize {
-        if let Some(decimator) = self.decimator.as_mut() {
-            decimator.reset();
-        }
-        let frames = self.queue.clear();
-        let n = frames.len();
+        let n = self.queued();
         self.frames_dropped += n as u64;
-        for f in frames {
-            self.recycle(f.data);
+        match &mut self.engine {
+            Engine::Delay(queue) => {
+                for frame in queue.clear() {
+                    self.recycle(frame.data);
+                }
+            }
+            Engine::Ivtc(converter) => converter.clear(),
         }
         n
     }
@@ -305,7 +337,6 @@ impl Passthrough {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::decimate::TimestampMode;
 
     fn layout(stride: u32) -> Nv12Layout {
         Nv12Layout::new(4, 2, stride, 2).unwrap()
@@ -451,17 +482,27 @@ mod tests {
         let mut dst = vec![0u8; a.frame_size()];
         assert!(p.pop_into(&mut dst).unwrap().is_some());
     }
-    fn decimating(
-        delay: usize,
-        phase: u8,
-        timestamps: TimestampMode,
-        l: Nv12Layout,
-    ) -> Passthrough {
-        let mut p =
-            Passthrough::with_decimation(delay, Some(DecimationConfig { phase, timestamps }));
+
+    const PICTURES: usize = 50;
+
+    fn flat(i: usize, l: &Nv12Layout) -> Vec<u8> {
+        vec![i as u8; l.frame_size()]
+    }
+
+    fn timed(i: usize) -> SampleMeta {
+        SampleMeta {
+            time: Some(i as i64 * 333_667),
+            length: Some(333_667),
+            discontinuity: false,
+        }
+    }
+
+    fn converting() -> (Passthrough, Nv12Layout) {
+        let l = Nv12Layout::packed(16, 8).unwrap();
+        let mut p = Passthrough::ivtc(FieldOrder::TopFirst);
         p.set_input_layout(l);
         p.set_output_layout(l).unwrap();
-        p
+        (p, l)
     }
 
     fn pull_all(p: &mut Passthrough, l: &Nv12Layout) -> Vec<(u8, SampleMeta)> {
@@ -473,137 +514,44 @@ mod tests {
         out
     }
 
-    fn timed(i: i64) -> SampleMeta {
-        SampleMeta {
-            time: Some(i * 333_667),
-            length: Some(333_667),
-            discontinuity: false,
-        }
-    }
-
     #[test]
-    fn decimation_drops_one_frame_in_five_at_the_fixed_phase() {
-        let l = layout(4);
-        let mut p = decimating(0, 2, TimestampMode::Keep, l);
+    fn ivtc_emits_every_still_frame_in_order_through_the_drain() {
+        let (mut p, l) = converting();
         let mut out = Vec::new();
-        for i in 0..10u8 {
-            let ready = p.push(&frame(i, &l), timed(i64::from(i))).unwrap();
-            assert_eq!(ready, ![2u8, 7].contains(&i));
-            out.extend(pull_all(&mut p, &l).into_iter().map(|(f, _)| f));
-        }
-        assert_eq!(out, vec![0, 1, 3, 4, 5, 6, 8, 9]);
-        assert_eq!(p.counters(), (10, 8, 0));
-        assert_eq!(p.decimated(), 2);
-    }
-
-    #[test]
-    fn a_frame_that_will_be_dropped_leaves_the_input_open_and_the_output_empty() {
-        let l = layout(4);
-        let mut p = decimating(0, 0, TimestampMode::Keep, l);
-        assert!(!p.push(&frame(1, &l), timed(0)).unwrap());
-        assert!(p.accepts_input().unwrap() && !p.has_ready());
-        assert!(p.push(&frame(2, &l), timed(1)).unwrap());
-        assert!(!p.accepts_input().unwrap());
-    }
-
-    #[test]
-    fn decimation_keeps_order_through_the_delay_and_the_final_drain() {
-        let l = layout(4);
-        let mut p = decimating(3, 4, TimestampMode::Keep, l);
-        let mut out = Vec::new();
-        for i in 0..12u8 {
-            p.push(&frame(i, &l), timed(i64::from(i))).unwrap();
-            out.extend(pull_all(&mut p, &l).into_iter().map(|(f, _)| f));
-        }
-        p.begin_drain().unwrap();
-        out.extend(pull_all(&mut p, &l).into_iter().map(|(f, _)| f));
-        assert_eq!(out, vec![0, 1, 2, 3, 5, 6, 7, 8, 10, 11]);
-        assert_eq!(p.decimated(), 2);
-        assert!(p.accepts_input().unwrap() && !p.has_ready());
-    }
-
-    #[test]
-    fn the_more_flag_never_promises_a_frame_that_will_be_dropped() {
-        let l = layout(4);
-        let mut p = decimating(2, 1, TimestampMode::Keep, l);
-        for i in 0..2u8 {
-            p.push(&frame(i, &l), timed(i64::from(i))).unwrap();
-        }
-        p.begin_drain().unwrap();
-        let mut dst = vec![0u8; l.frame_size()];
-        let first = p.pop_into(&mut dst).unwrap().unwrap();
-        assert_eq!(dst[0], 0);
-        assert!(!first.more);
-        assert!(p.pop_into(&mut dst).unwrap().is_none());
-    }
-
-    #[test]
-    fn regrid_rewrites_the_times_of_the_frames_that_come_out() {
-        let l = layout(4);
-        let mut p = decimating(0, 4, TimestampMode::Regrid, l);
-        let mut out = Vec::new();
-        for i in 0..10u8 {
-            p.push(&frame(i, &l), timed(i64::from(i))).unwrap();
+        for i in 0..PICTURES {
+            p.push(&flat(i, &l), timed(i)).unwrap();
             out.extend(pull_all(&mut p, &l));
         }
-        let times: Vec<i64> = out.iter().map(|(_, m)| m.time.unwrap()).collect();
-        assert_eq!(times[0], 0);
-        assert_eq!(times[4], 1_668_333);
-        assert_eq!(
-            out.iter().map(|(_, m)| m.length.unwrap()).sum::<i64>(),
-            3_336_666
-        );
-        assert_eq!(p.resyncs(), 0);
+        assert!(!out.is_empty() && out.len() < PICTURES);
+        assert_eq!(p.queued() + out.len(), PICTURES);
+        p.begin_drain().unwrap();
+        out.extend(pull_all(&mut p, &l));
+        let expected: Vec<_> = (0..PICTURES).map(|i| (i as u8, timed(i))).collect();
+        assert_eq!(out, expected);
+        assert_eq!((p.queued(), p.decimated()), (0, 0));
+        assert!(p.accepts_input().unwrap());
     }
 
     #[test]
-    fn flush_restarts_the_cycle() {
-        let l = layout(4);
-        let mut p = decimating(0, 0, TimestampMode::Keep, l);
-        assert!(!p.push(&frame(0, &l), timed(0)).unwrap());
-        assert!(p.push(&frame(1, &l), timed(1)).unwrap());
-        p.flush();
-        assert!(!p.push(&frame(2, &l), timed(5)).unwrap());
-        assert!(p.push(&frame(3, &l), timed(6)).unwrap());
-    }
-
-    #[test]
-    fn discard_ready_keeps_the_cycle_in_step() {
-        let l = layout(4);
-        let mut p = decimating(0, 1, TimestampMode::Keep, l);
-        assert!(p.push(&frame(0, &l), timed(0)).unwrap());
-        p.discard_ready();
-        assert!(!p.push(&frame(1, &l), timed(1)).unwrap());
-        assert!(p.push(&frame(2, &l), timed(2)).unwrap());
-        let out = pull_all(&mut p, &l);
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].0, 2);
-    }
-
-    #[test]
-    fn a_discontinuity_on_a_dropped_frame_reaches_the_next_output() {
-        let l = layout(4);
-        let mut p = decimating(0, 0, TimestampMode::Keep, l);
-        let flagged = SampleMeta {
-            discontinuity: true,
-            ..timed(0)
-        };
-        p.push(&frame(0, &l), flagged).unwrap();
-        p.push(&frame(1, &l), timed(1)).unwrap();
-        let out = pull_all(&mut p, &l);
-        assert_eq!(out.len(), 1);
-        assert!(out[0].1.discontinuity);
-    }
-
-    #[test]
-    fn without_decimation_every_frame_passes_with_its_own_time() {
-        let l = layout(4);
-        let mut p = ready(0, l, l);
-        for i in 0..7u8 {
-            p.push(&frame(i, &l), timed(i64::from(i))).unwrap();
-            let out = pull_all(&mut p, &l);
-            assert_eq!(out, vec![(i, timed(i64::from(i)))]);
+    fn ivtc_refuses_input_until_the_drained_frames_are_taken() {
+        let (mut p, l) = converting();
+        for i in 0..3 {
+            p.push(&flat(i, &l), timed(i)).unwrap();
         }
-        assert_eq!((p.decimated(), p.resyncs(), p.decimation()), (0, 0, None));
+        p.begin_drain().unwrap();
+        assert_eq!(p.push(&flat(3, &l), timed(3)), Err(PassError::NotAccepting));
+        assert_eq!(pull_all(&mut p, &l).len(), 3);
+        assert!(p.accepts_input().unwrap());
+    }
+
+    #[test]
+    fn ivtc_flush_discards_the_held_frames() {
+        let (mut p, l) = converting();
+        for i in 0..3 {
+            p.push(&flat(i, &l), timed(i)).unwrap();
+        }
+        assert_eq!(p.flush(), 3);
+        assert_eq!(p.counters(), (3, 0, 3));
+        assert!(!p.has_ready());
     }
 }
