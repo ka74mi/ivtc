@@ -10,7 +10,7 @@
 - `crates/xtask`    : `cargo xtask ...`
 
 ## 使い方(管理者権限のPowerShellで)
-    cargo xtask reinstall      # 解除 → ビルド → 登録
+    cargo xtask reinstall      # 解除 → ビルド → 登録(再生には --release を付ける。付けないとデバッグビルドで遅い)
     cargo xtask check          # fmt / clippy / test
 
 ## トレース(フリーズ・接続不良の調査)
