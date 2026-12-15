@@ -40,8 +40,10 @@ const POOL_MAX: usize = 8;
 
 struct Converter {
     order: FieldOrder,
+    overlay: bool,
     active: Option<(Nv12Layout, Ivtc)>,
     ready: VecDeque<(Nv12Layout, Picture)>,
+    log: Vec<String>,
 }
 
 impl Converter {
@@ -54,13 +56,14 @@ impl Converter {
         if self.active.as_ref().is_some_and(|(l, _)| *l != layout) {
             self.finish();
         }
-        let order = self.order;
+        let (order, overlay) = (self.order, self.overlay);
         let (_, ivtc) = self
             .active
-            .get_or_insert_with(|| (layout, Ivtc::new(layout, order)));
+            .get_or_insert_with(|| (layout, Ivtc::new(layout, order).with_overlay(overlay)));
         let pictures = ivtc
             .push(data, meta)
             .map_err(|_| PassError::AnalyzeFailed)?;
+        self.log.extend(ivtc.take_log());
         self.ready.extend(pictures.into_iter().map(|p| (layout, p)));
         Ok(())
     }
@@ -69,6 +72,7 @@ impl Converter {
         if let Some((layout, mut ivtc)) = self.active.take() {
             self.ready
                 .extend(ivtc.finish().into_iter().map(|p| (layout, p)));
+            self.log.extend(ivtc.take_log());
         }
     }
 
@@ -102,12 +106,21 @@ impl Passthrough {
         Self::with_engine(Engine::Delay(DelayQueue::new(delay)))
     }
 
-    pub fn ivtc(order: FieldOrder) -> Self {
+    pub fn ivtc(order: FieldOrder, overlay: bool) -> Self {
         Self::with_engine(Engine::Ivtc(Box::new(Converter {
             order,
+            overlay,
             active: None,
             ready: VecDeque::new(),
+            log: Vec::new(),
         })))
+    }
+
+    pub fn take_log(&mut self) -> Vec<String> {
+        match &mut self.engine {
+            Engine::Delay(_) => Vec::new(),
+            Engine::Ivtc(converter) => std::mem::take(&mut converter.log),
+        }
     }
 
     fn with_engine(engine: Engine) -> Self {
@@ -499,7 +512,7 @@ mod tests {
 
     fn converting() -> (Passthrough, Nv12Layout) {
         let l = Nv12Layout::packed(16, 8).unwrap();
-        let mut p = Passthrough::ivtc(FieldOrder::TopFirst);
+        let mut p = Passthrough::ivtc(FieldOrder::TopFirst, false);
         p.set_input_layout(l);
         p.set_output_layout(l).unwrap();
         (p, l)
@@ -553,5 +566,22 @@ mod tests {
         assert_eq!(p.flush(), 3);
         assert_eq!(p.counters(), (3, 0, 3));
         assert!(!p.has_ready());
+    }
+
+    #[test]
+    fn ivtc_with_overlay_reports_a_log_line_per_decided_frame() {
+        let l = Nv12Layout::packed(16, 8).unwrap();
+        let mut p = Passthrough::ivtc(FieldOrder::TopFirst, true);
+        p.set_input_layout(l);
+        p.set_output_layout(l).unwrap();
+        for i in 0..40 {
+            p.push(&flat(i, &l), timed(i)).unwrap();
+            pull_all(&mut p, &l);
+        }
+        p.begin_drain().unwrap();
+        let log = p.take_log();
+        assert_eq!(log.len(), 40);
+        assert!(log[39].starts_with("ivtc #39 "));
+        assert!(p.take_log().is_empty());
     }
 }

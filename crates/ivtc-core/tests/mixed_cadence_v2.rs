@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use ivtc_core::decision::passthrough;
-use ivtc_core::detector::{LOOKAHEAD, detect};
+use ivtc_core::detector::{Detector, LOOKAHEAD, detect};
 use ivtc_core::eval::{PhaseLock, Report, evaluate};
 use ivtc_core::features::FrameFeatures;
 use ivtc_core::features_csv::parse;
@@ -130,4 +130,30 @@ fn decisions_need_no_more_than_the_lookahead() {
         let end = features.len().min(i + LOOKAHEAD + 1);
         assert_eq!(detect(&features[..end])[i], *decision, "frame {i}");
     }
+}
+
+#[test]
+fn detector_trace_explains_each_decision() {
+    let features = load_features();
+    let mut detector = Detector::new();
+    let mut traced: Vec<_> = features
+        .iter()
+        .filter_map(|f| detector.push_traced(f))
+        .collect();
+    traced.extend(detector.flush_traced());
+    let decisions: Vec<_> = traced.iter().map(|(d, _)| *d).collect();
+    assert_eq!(decisions, detect(&features));
+    for (i, (decision, trace)) in traced.iter().enumerate() {
+        assert_eq!(trace.index, i);
+        assert_eq!(trace.decision, *decision);
+        assert_eq!(trace.comb_c, features[i].comb_c.max_block);
+        let position = trace
+            .used
+            .filter(|_| !trace.two_two)
+            .map(|r| ((i + 4 - r) % 5) as u8);
+        assert_eq!(decision.phase, position, "frame {i}");
+    }
+    assert!(traced.iter().any(|(_, t)| t.fits == Some(false)));
+    assert!(traced.iter().any(|(_, t)| t.scene_change));
+    assert!(traced.iter().any(|(_, t)| t.two_two));
 }

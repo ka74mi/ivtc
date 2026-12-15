@@ -21,7 +21,7 @@
     cargo xtask trace-off
 
 環境変数 `PLAYBACK_IVTC_TRACE`(同じ書式)が設定されていればそちらを優先する。
-`PLAYBACK_IVTC=1` を設定すると IVTC が有効になる(`docs/ivtc-device-check.md`)。
+`PLAYBACK_IVTC=1` を設定すると IVTC が有効になる。`PLAYBACK_IVTC_OVERLAY=1` を併せて設定すると、判定の経過を映像に重ね、トレースに出す(`docs/ivtc-device-check.md`)。
 未設定はパススルーで、`PLAYBACK_IVTC_DELAY=N` を設定すると N フレーム遅延する(EOS/Flush検証用)。
 
 各行は `[exe名:PID:スレッド]` 付き。`> 名前` は入口、`< 名前 -> HRESULT` は出口。

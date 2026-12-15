@@ -30,18 +30,67 @@ const LOCK_MARGIN: f64 = 4.0;
 const TWO_TWO_COUNT: usize = 8;
 const MIN_DROP_GAP: usize = 4;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Comb {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Comb {
     Current,
     Previous,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FrameTrace {
+    pub index: usize,
+    pub comb_c: f64,
+    pub comb_p: Option<f64>,
+    pub mean_c: f64,
+    pub mean_p: Option<f64>,
+    pub sad: Option<f64>,
+    pub threshold: Option<f64>,
+    pub event: Option<Comb>,
+    pub scene_change: bool,
+    pub scores: [f64; PERIOD],
+    pub state: Option<usize>,
+    pub fits: Option<bool>,
+    pub kind: Option<Comb>,
+    pub two_two: bool,
+    pub used: Option<usize>,
+    pub decision: Decision,
+}
+
+#[derive(Clone, Copy)]
+struct Observed {
+    comb_c: f64,
+    comb_p: Option<f64>,
+    mean_c: f64,
+    mean_p: Option<f64>,
+    sad: Option<f64>,
+    threshold: Option<f64>,
+    event: Option<Comb>,
+    scene_change: bool,
+    scores: [f64; PERIOD],
+    state: Option<usize>,
+    fits: Option<bool>,
+    kind: Option<Comb>,
 }
 
 struct Pending {
     index: usize,
     weave: Weave,
-    state: Option<usize>,
+    observed: Observed,
     lock: Option<Option<usize>>,
     two_two: bool,
+}
+
+fn candidates(event: Comb, index: usize) -> [usize; 2] {
+    let offsets = match event {
+        Comb::Current => [3, 4],
+        Comb::Previous => [1, 2],
+    };
+    offsets.map(|o| (index + PERIOD - o) % PERIOD)
+}
+
+pub fn expected_comb(lock: usize, index: usize) -> (bool, bool) {
+    let position = (index + PERIOD - 1 - lock) % PERIOD;
+    (matches!(position, 2 | 3), matches!(position, 0 | 1))
 }
 
 #[derive(Default)]
@@ -118,6 +167,10 @@ impl Detector {
     }
 
     pub fn push(&mut self, features: &FrameFeatures) -> Option<Decision> {
+        self.push_traced(features).map(|(decision, _)| decision)
+    }
+
+    pub fn push_traced(&mut self, features: &FrameFeatures) -> Option<(Decision, FrameTrace)> {
         let index = self.next_index;
         self.next_index += 1;
 
@@ -129,17 +182,36 @@ impl Detector {
             }
         }
 
-        let event = self.comb_event(features).filter(|_| !scene_change);
+        let (threshold, event) = self.comb_event(features);
+        let event = event.filter(|_| !scene_change);
         self.update_lock(index, event);
 
         self.pending.push_back(Pending {
             index,
             weave: weave(features),
-            state: self.lock,
+            observed: Observed {
+                comb_c: features.comb_c.max_block,
+                comb_p: features.comb_p.map(|p| p.max_block),
+                mean_c: features.comb_c.mean,
+                mean_p: features.comb_p.map(|p| p.mean),
+                sad: features.sad_frame,
+                threshold,
+                event,
+                scene_change,
+                scores: self.scores,
+                state: self.lock,
+                fits: event
+                    .zip(self.lock)
+                    .map(|(e, lock)| candidates(e, index).contains(&lock)),
+                kind: None,
+            },
             lock: None,
             two_two: false,
         });
-        self.update_two_two(index, features, scene_change);
+        let kind = self.update_two_two(index, features, scene_change);
+        if let Some(frame) = self.pending.back_mut() {
+            frame.observed.kind = kind;
+        }
 
         if self.pending.len() > LOOKAHEAD {
             self.pop()
@@ -148,7 +220,14 @@ impl Detector {
         }
     }
 
-    pub fn flush(mut self) -> Vec<Decision> {
+    pub fn flush(self) -> Vec<Decision> {
+        self.flush_traced()
+            .into_iter()
+            .map(|(decision, _)| decision)
+            .collect()
+    }
+
+    pub fn flush_traced(mut self) -> Vec<(Decision, FrameTrace)> {
         std::iter::from_fn(|| self.pop()).collect()
     }
 
@@ -158,9 +237,11 @@ impl Detector {
         sad.is_some_and(|s| s >= SC_MIN_SAD && s >= SC_RATIO * (base + 1.0))
     }
 
-    fn comb_event(&mut self, f: &FrameFeatures) -> Option<Comb> {
+    fn comb_event(&mut self, f: &FrameFeatures) -> (Option<f64>, Option<Comb>) {
         let c = f.comb_c.max_block;
-        let p = f.comb_p?.max_block;
+        let Some(p) = f.comb_p.map(|p| p.max_block) else {
+            return (None, None);
+        };
         let floor = (self.floor_c.len() >= FLOOR_MIN_FRAMES)
             .then(|| {
                 let c = median(self.floor_c.iter().copied())?;
@@ -171,22 +252,19 @@ impl Detector {
         let threshold = floor.map_or(COMB_THRESHOLD, |v| COMB_THRESHOLD.max(FLOOR_RATIO * v));
         push_bounded(&mut self.floor_c, c, FLOOR_FRAMES);
         push_bounded(&mut self.floor_p, p, FLOOR_FRAMES);
-        match (c > threshold, p > threshold) {
+        let event = match (c > threshold, p > threshold) {
             (true, false) => Some(Comb::Current),
             (false, true) => Some(Comb::Previous),
             _ => None,
-        }
+        };
+        (Some(threshold), event)
     }
 
     fn update_lock(&mut self, index: usize, event: Option<Comb>) {
         if let Some(event) = event {
-            let offsets = match event {
-                Comb::Current => [3, 4],
-                Comb::Previous => [1, 2],
-            };
-            let candidates = offsets.map(|o| (index + PERIOD - o) % PERIOD);
+            let hits = candidates(event, index);
             for (r, score) in self.scores.iter_mut().enumerate() {
-                *score = if candidates.contains(&r) {
+                *score = if hits.contains(&r) {
                     SCORE_CAP.min(*score + HIT_SCORE)
                 } else {
                     (*score - MISS_SCORE).max(0.0)
@@ -207,7 +285,12 @@ impl Detector {
         };
     }
 
-    fn update_two_two(&mut self, index: usize, f: &FrameFeatures, scene_change: bool) {
+    fn update_two_two(
+        &mut self,
+        index: usize,
+        f: &FrameFeatures,
+        scene_change: bool,
+    ) -> Option<Comb> {
         let kind = f
             .comb_p
             .filter(|p| !scene_change && f.comb_c.max_block.max(p.max_block) >= COMB_THRESHOLD)
@@ -217,7 +300,7 @@ impl Detector {
             self.run_start = if scene_change { index } else { index + 1 };
             self.run_count = 0;
             self.two_two = false;
-            return;
+            return kind;
         }
         if kind == Some(Comb::Previous) {
             self.run_count += 1;
@@ -234,6 +317,7 @@ impl Detector {
                 frame.two_two = true;
             }
         }
+        kind
     }
 
     fn finalize_pending(&mut self) {
@@ -248,13 +332,13 @@ impl Detector {
         let Some(boundary) = self.pending.iter().position(|f| f.index + 1 == start) else {
             return;
         };
-        let lock = self.pending[boundary].state;
+        let lock = self.pending[boundary].observed.state;
         for frame in self.pending.iter_mut().take(boundary + 1) {
             frame.lock.get_or_insert(lock);
         }
     }
 
-    fn pop(&mut self) -> Option<Decision> {
+    fn pop(&mut self) -> Option<(Decision, FrameTrace)> {
         let frame = self.pending.pop_front()?;
         let lock = frame.lock.unwrap_or(self.lock);
         let phase = lock
@@ -267,11 +351,31 @@ impl Detector {
         if drop {
             self.last_drop = Some(frame.index);
         }
-        Some(Decision {
+        let decision = Decision {
             weave: frame.weave,
             drop,
             phase,
-        })
+        };
+        let o = frame.observed;
+        let trace = FrameTrace {
+            index: frame.index,
+            comb_c: o.comb_c,
+            comb_p: o.comb_p,
+            mean_c: o.mean_c,
+            mean_p: o.mean_p,
+            sad: o.sad,
+            threshold: o.threshold,
+            event: o.event,
+            scene_change: o.scene_change,
+            scores: o.scores,
+            state: o.state,
+            fits: o.fits,
+            kind: o.kind,
+            two_two: frame.two_two,
+            used: lock,
+            decision,
+        };
+        Some((decision, trace))
     }
 }
 
