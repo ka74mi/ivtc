@@ -54,13 +54,15 @@ impl Processor {
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
             .map_or(0, |n| n.min(DELAY_MAX));
-        let ivtc = std::env::var("PLAYBACK_IVTC").is_ok_and(|v| v.trim() == "1");
-        trace!("Processor::new delay={delay} ivtc={ivtc}");
+        let enabled = |name: &str| std::env::var(name).is_ok_and(|v| v.trim() == "1");
+        let ivtc = enabled("PLAYBACK_IVTC");
+        let overlay = ivtc && enabled("PLAYBACK_IVTC_OVERLAY");
+        trace!("Processor::new delay={delay} ivtc={ivtc} overlay={overlay}");
         Self {
             input: None,
             output: None,
             core: if ivtc {
-                Passthrough::ivtc(FieldOrder::TopFirst)
+                Passthrough::ivtc(FieldOrder::TopFirst, overlay)
             } else {
                 Passthrough::new(delay)
             },
@@ -151,7 +153,9 @@ impl Processor {
 
     pub(crate) fn discontinuity(&mut self) -> DmoResult<()> {
         trace!("discontinuity: draining {} queued", self.core.queued());
-        self.core.begin_drain().map_err(map_err)
+        let drained = self.core.begin_drain().map_err(map_err);
+        self.log_decisions();
+        drained
     }
 
     pub(crate) fn free_resources(&mut self) {
@@ -171,13 +175,21 @@ impl Processor {
             discontinuity: flags & DMO_INPUT_DATA_BUFFERF_DISCONTINUITY.0 as u32 != 0,
         };
         let start = Instant::now();
-        let ready = self.core.push(data, meta).map_err(map_err)?;
+        let pushed = self.core.push(data, meta).map_err(map_err);
         trace!("  push took {} us", start.elapsed().as_micros());
+        self.log_decisions();
+        let ready = pushed?;
         Ok(if ready {
             Status::Done
         } else {
             Status::NoOutput
         })
+    }
+
+    fn log_decisions(&mut self) {
+        for line in self.core.take_log() {
+            trace!("{line}");
+        }
     }
 
     pub(crate) fn output_frame_size(&self) -> DmoResult<usize> {

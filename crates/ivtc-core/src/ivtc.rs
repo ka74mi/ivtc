@@ -2,9 +2,10 @@ use std::collections::VecDeque;
 
 use crate::compose::compose;
 use crate::decision::Decision;
-use crate::detector::{COMB_CORING, Detector};
+use crate::detector::{COMB_CORING, Detector, FrameTrace};
 use crate::features::{FeatureError, FieldOrder, analyze_frame};
 use crate::nv12::Nv12Layout;
+use crate::overlay::{Entry, draw, log_line, remember};
 use crate::passthrough::SampleMeta;
 use crate::retime::Retimer;
 
@@ -14,21 +15,21 @@ pub struct Picture {
     pub meta: SampleMeta,
 }
 
+struct Held {
+    data: Vec<u8>,
+    index: usize,
+}
+
 pub struct Ivtc {
     layout: Nv12Layout,
     order: FieldOrder,
     detector: Detector,
     waiting: VecDeque<(Vec<u8>, SampleMeta)>,
     previous: Option<Vec<u8>>,
-    retimer: Retimer<Vec<u8>>,
-}
-
-fn pictures(
-    frames: impl IntoIterator<Item = (Vec<u8>, SampleMeta)>,
-) -> impl Iterator<Item = Picture> {
-    frames
-        .into_iter()
-        .map(|(data, meta)| Picture { data, meta })
+    retimer: Retimer<Held>,
+    overlay: bool,
+    history: VecDeque<Entry>,
+    log: Vec<String>,
 }
 
 impl Ivtc {
@@ -40,7 +41,15 @@ impl Ivtc {
             waiting: VecDeque::new(),
             previous: None,
             retimer: Retimer::default(),
+            overlay: false,
+            history: VecDeque::new(),
+            log: Vec::new(),
         }
+    }
+
+    pub fn with_overlay(mut self, overlay: bool) -> Self {
+        self.overlay = overlay;
+        self
     }
 
     pub fn push(&mut self, data: Vec<u8>, meta: SampleMeta) -> Result<Vec<Picture>, FeatureError> {
@@ -52,8 +61,8 @@ impl Ivtc {
         let last = self.waiting.back().map(|(data, _)| data.as_slice());
         let features = analyze_frame(&self.layout, self.order, COMB_CORING, last, &data, None)?;
         self.waiting.push_back((data, meta));
-        if let Some(decision) = self.detector.push(&features) {
-            self.emit(decision, &mut out);
+        if let Some(decided) = self.detector.push_traced(&features) {
+            self.emit(decided, &mut out);
         }
         Ok(out)
     }
@@ -62,22 +71,29 @@ impl Ivtc {
         self.waiting.len() + self.retimer.len()
     }
 
+    pub fn take_log(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.log)
+    }
+
     pub fn finish(&mut self) -> Vec<Picture> {
         let mut out = Vec::new();
-        for decision in std::mem::take(&mut self.detector).flush() {
-            self.emit(decision, &mut out);
+        for decided in std::mem::take(&mut self.detector).flush_traced() {
+            self.emit(decided, &mut out);
         }
-        out.extend(pictures(self.retimer.finish()));
+        let released = self.retimer.finish();
+        self.release(released, &mut out);
         self.previous = None;
+        self.history.clear();
         out
     }
 
-    fn emit(&mut self, decision: Decision, out: &mut Vec<Picture>) {
+    fn emit(&mut self, (decision, trace): (Decision, FrameTrace), out: &mut Vec<Picture>) {
         let Some((data, meta)) = self.waiting.pop_front() else {
             return;
         };
-        if decision.drop {
-            out.extend(pictures(self.retimer.drop_frame(meta)));
+        let mut output_comb = None;
+        let released = if decision.drop {
+            self.retimer.drop_frame(meta)
         } else {
             let picture = compose(
                 &self.layout,
@@ -86,8 +102,40 @@ impl Ivtc {
                 self.previous.as_deref(),
                 &data,
             );
-            out.extend(pictures(self.retimer.keep(picture, meta)));
+            if self.overlay {
+                output_comb =
+                    analyze_frame(&self.layout, self.order, COMB_CORING, None, &picture, None)
+                        .ok()
+                        .map(|f| f.comb_c.max_block);
+            }
+            let held = Held {
+                data: picture,
+                index: trace.index,
+            };
+            self.retimer.keep(held, meta).into_iter().collect()
+        };
+        if self.overlay {
+            let entry = Entry {
+                trace,
+                time: meta.time,
+                output_comb,
+            };
+            self.log.push(log_line(&entry));
+            remember(&mut self.history, entry);
         }
+        self.release(released, out);
         self.previous = Some(data);
+    }
+
+    fn release(&self, released: Vec<(Held, SampleMeta)>, out: &mut Vec<Picture>) {
+        for (mut held, meta) in released {
+            if self.overlay {
+                draw(&mut held.data, &self.layout, &self.history, held.index);
+            }
+            out.push(Picture {
+                data: held.data,
+                meta,
+            });
+        }
     }
 }

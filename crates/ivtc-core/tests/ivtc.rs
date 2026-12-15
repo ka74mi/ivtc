@@ -1,6 +1,7 @@
 use ivtc_core::features::FieldOrder;
 use ivtc_core::ivtc::{Ivtc, Picture};
 use ivtc_core::nv12::Nv12Layout;
+use ivtc_core::overlay::panel_rect;
 use ivtc_core::passthrough::SampleMeta;
 use ivtc_core::synth::{Cadence, Motion, Segment, SynthFrame, generate};
 
@@ -99,4 +100,53 @@ fn a_discontinuity_flushes_the_held_frames_and_starts_over() {
     let rest = ivtc.finish();
     assert_eq!(rest.len(), 1);
     assert_eq!(rest[0].meta, jumped);
+}
+
+fn run_large(overlay: bool) -> (Vec<Picture>, Vec<String>) {
+    let layout = Nv12Layout::packed(800, 360).unwrap();
+    let order = FieldOrder::TopFirst;
+    let segment = Segment {
+        cadence: Cadence::ThreeTwo { phase: 0 },
+        motion: Motion::Pan { speed: 4 },
+        scene: 1,
+        start: 0,
+        frames: 60,
+    };
+    let mut ivtc = Ivtc::new(layout, order).with_overlay(overlay);
+    let mut out = Vec::new();
+    for (i, frame) in generate(&layout, order, &[segment])
+        .unwrap()
+        .into_iter()
+        .enumerate()
+    {
+        out.extend(ivtc.push(frame.data, meta(i)).unwrap());
+    }
+    out.extend(ivtc.finish());
+    (out, ivtc.take_log())
+}
+
+#[test]
+fn the_overlay_changes_neither_the_times_nor_the_picture_outside_the_panel() {
+    let layout = Nv12Layout::packed(800, 360).unwrap();
+    let (x, y, w, h) = panel_rect(&layout).unwrap();
+    let (plain, plain_log) = run_large(false);
+    let (shown, log) = run_large(true);
+    assert!(plain_log.is_empty());
+    assert_eq!(log.len(), 60);
+    assert!(log[0].starts_with("ivtc #0 "));
+    assert_eq!(plain.len(), shown.len());
+    for (a, b) in plain.iter().zip(&shown) {
+        assert_eq!(a.meta, b.meta);
+        let stride = layout.stride as usize;
+        let luma = |p: &Picture, col: usize, row: usize| p.data[row * stride + col];
+        let outside = (0..layout.height as usize)
+            .flat_map(|row| (0..layout.width as usize).map(move |col| (col, row)))
+            .filter(|&(col, row)| !(x..x + w).contains(&col) || !(y..y + h).contains(&row));
+        assert!(
+            outside
+                .into_iter()
+                .all(|(c, r)| luma(a, c, r) == luma(b, c, r))
+        );
+    }
+    assert!(plain.iter().zip(&shown).all(|(a, b)| a.data != b.data));
 }
