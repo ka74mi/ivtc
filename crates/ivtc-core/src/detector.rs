@@ -53,6 +53,7 @@ pub struct FrameTrace {
     pub kind: Option<Comb>,
     pub two_two: bool,
     pub used: Option<usize>,
+    pub weave_by_lock: bool,
     pub decision: Decision,
 }
 
@@ -74,7 +75,7 @@ struct Observed {
 
 struct Pending {
     index: usize,
-    weave: Weave,
+    weave: Option<Weave>,
     observed: Observed,
     lock: Option<Option<usize>>,
     two_two: bool,
@@ -129,17 +130,29 @@ fn relative(c: CombScore, p: CombScore) -> Option<Comb> {
     })
 }
 
-fn weave(f: &DetectionFeatures) -> Weave {
-    let Some(p) = f.comb_p else {
-        return Weave::Current;
-    };
+fn evidence(f: &DetectionFeatures) -> Option<Weave> {
+    let p = f.comb_p?;
     let max = difference(f.comb_c.max_block, p.max_block);
-    let previous =
-        max > MAX_MARGIN || (max >= -MAX_MARGIN && difference(f.comb_c.mean, p.mean) > MEAN_MARGIN);
-    if previous {
-        Weave::Previous
+    if max > MAX_MARGIN {
+        return Some(Weave::Previous);
+    }
+    if max < -MAX_MARGIN {
+        return Some(Weave::Current);
+    }
+    let mean = difference(f.comb_c.mean, p.mean);
+    if mean > MEAN_MARGIN {
+        Some(Weave::Previous)
+    } else if mean < -MEAN_MARGIN {
+        Some(Weave::Current)
     } else {
-        Weave::Current
+        None
+    }
+}
+
+fn predicted_weave(position: Option<u8>) -> Weave {
+    match position {
+        Some(2 | 3) => Weave::Previous,
+        _ => Weave::Current,
     }
 }
 
@@ -193,7 +206,7 @@ impl Detector {
 
         self.pending.push_back(Pending {
             index,
-            weave: weave(features),
+            weave: evidence(features),
             observed: Observed {
                 comb_c: features.comb_c.max_block,
                 comb_p: features.comb_p.map(|p| p.max_block),
@@ -357,7 +370,7 @@ impl Detector {
             self.last_drop = Some(frame.index);
         }
         let decision = Decision {
-            weave: frame.weave,
+            weave: frame.weave.unwrap_or_else(|| predicted_weave(phase)),
             drop,
             phase,
         };
@@ -378,6 +391,7 @@ impl Detector {
             kind: o.kind,
             two_two: frame.two_two,
             used: lock,
+            weave_by_lock: frame.weave.is_none(),
             decision,
         };
         Some((decision, trace))

@@ -176,7 +176,7 @@ pub fn log_line(entry: &Entry) -> String {
     let t = &entry.trace;
     let scores: Vec<String> = t.scores.iter().map(|s| format!("{s:.1}")).collect();
     format!(
-        "ivtc #{} t={} c={} p={} mc={} mp={} sad={} thr={} ev={} sc={} state={} used={} pos={} fit={} kind={} tt={} w={} drop={} out={} s={}",
+        "ivtc #{} t={} c={} p={} mc={} mp={} sad={} thr={} ev={} sc={} state={} used={} pos={} fit={} kind={} tt={} w={} wl={} drop={} out={} s={}",
         t.index,
         number(seconds(entry), 3),
         number(Some(t.comb_c), 3),
@@ -194,6 +194,7 @@ pub fn log_line(entry: &Entry) -> String {
         side(t.kind),
         u8::from(t.two_two),
         weave_letter(t.decision.weave),
+        u8::from(t.weave_by_lock),
         u8::from(t.decision.drop),
         number(entry.output_comb, 3),
         scores.join(","),
@@ -342,9 +343,11 @@ pub fn draw(data: &mut [u8], layout: &Nv12Layout, history: &VecDeque<Entry>, cur
         if t.two_two {
             cv.fill(x, y(MARK_Y + ROW / 2), BAR, ROW / 2, CYAN);
         }
-        let weave = match t.decision.weave {
-            Weave::Current => AMBER,
-            Weave::Previous => BLUE,
+        let weave = match (t.decision.weave, t.weave_by_lock) {
+            (Weave::Current, false) => AMBER,
+            (Weave::Current, true) => AMBER_DIM,
+            (Weave::Previous, false) => BLUE,
+            (Weave::Previous, true) => BLUE_DIM,
         };
         cv.fill(x, y(WEAVE_Y), BAR, ROW, weave);
         let drop = if t.decision.drop { RED } else { OFF };
@@ -389,6 +392,7 @@ mod tests {
                 kind: Some(Comb::Current),
                 two_two: index.is_multiple_of(11),
                 used: Some(2),
+                weave_by_lock: true,
                 decision: Decision {
                     weave: Weave::Previous,
                     drop: index % 5 == 2,
@@ -469,6 +473,7 @@ mod tests {
             "pos=2 ",
             "fit=1 ",
             "w=P ",
+            "wl=1 ",
             "drop=1 ",
             "out=0.700 ",
             "s=0.0,3.0,16.0,9.5,1.0",
