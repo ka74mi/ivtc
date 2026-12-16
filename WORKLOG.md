@@ -12,7 +12,7 @@ VapourSynth C++ 版の IVTC を、Rust 製 DirectShow DMO として作り直す�
 
 ## 2. 現在の状態
 
-- DMO に IVTC を組み込んだ (`PLAYBACK_IVTC=1`)。リリースビルドの実機で、映像は滑らか、A/V のずれなし、`push` は平均約 18 ms、縞なしだった。
+- DMO に IVTC を組み込んだ (`PLAYBACK_IVTC=1`)。リリースビルドの実機で、映像は滑らか、A/V のずれなし、縞なしだった。縞の計算を高速化し、`push` は 1.5〜3 ms (実機)。
 - デバッグ表示を実装した (`PLAYBACK_IVTC_OVERLAY=1`)。実機では未確認。
 - 位相推定、2:2 の判定、weave の選択、間引きは `ivtc-core` の `detector` に実装した。
 - 段階 1 (指針)、段階 2 (削除)、段階 3 (判定の移植)、段階 4 (整理)、段階 5 (出力) は完了。

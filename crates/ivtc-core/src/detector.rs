@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
 use crate::decision::{Decision, Weave};
-use crate::features::{CombScore, FrameFeatures};
+use crate::features::{CombScore, DetectionFeatures, FrameFeatures};
 
 pub const LOOKAHEAD: usize = 31;
 pub const COMB_CORING: u8 = 4;
@@ -129,7 +129,7 @@ fn relative(c: CombScore, p: CombScore) -> Option<Comb> {
     })
 }
 
-fn weave(f: &FrameFeatures) -> Weave {
+fn weave(f: &DetectionFeatures) -> Weave {
     let Some(p) = f.comb_p else {
         return Weave::Current;
     };
@@ -166,11 +166,16 @@ impl Detector {
         Self::default()
     }
 
-    pub fn push(&mut self, features: &FrameFeatures) -> Option<Decision> {
+    pub fn push(&mut self, features: impl Into<DetectionFeatures>) -> Option<Decision> {
         self.push_traced(features).map(|(decision, _)| decision)
     }
 
-    pub fn push_traced(&mut self, features: &FrameFeatures) -> Option<(Decision, FrameTrace)> {
+    pub fn push_traced(
+        &mut self,
+        features: impl Into<DetectionFeatures>,
+    ) -> Option<(Decision, FrameTrace)> {
+        let features = features.into();
+        let features = &features;
         let index = self.next_index;
         self.next_index += 1;
 
@@ -237,7 +242,7 @@ impl Detector {
         sad.is_some_and(|s| s >= SC_MIN_SAD && s >= SC_RATIO * (base + 1.0))
     }
 
-    fn comb_event(&mut self, f: &FrameFeatures) -> (Option<f64>, Option<Comb>) {
+    fn comb_event(&mut self, f: &DetectionFeatures) -> (Option<f64>, Option<Comb>) {
         let c = f.comb_c.max_block;
         let Some(p) = f.comb_p.map(|p| p.max_block) else {
             return (None, None);
@@ -288,7 +293,7 @@ impl Detector {
     fn update_two_two(
         &mut self,
         index: usize,
-        f: &FrameFeatures,
+        f: &DetectionFeatures,
         scene_change: bool,
     ) -> Option<Comb> {
         let kind = f
