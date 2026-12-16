@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use crate::compose::compose;
 use crate::decision::Decision;
 use crate::detector::{COMB_CORING, Detector, FrameTrace};
-use crate::features::{FeatureError, FieldOrder, analyze_frame};
+use crate::features::{FeatureError, FieldOrder, analyze_detection, comb_current};
 use crate::nv12::Nv12Layout;
 use crate::overlay::{Entry, draw, log_line, remember};
 use crate::passthrough::SampleMeta;
@@ -59,9 +59,9 @@ impl Ivtc {
             Vec::new()
         };
         let last = self.waiting.back().map(|(data, _)| data.as_slice());
-        let features = analyze_frame(&self.layout, self.order, COMB_CORING, last, &data, None)?;
+        let features = analyze_detection(&self.layout, self.order, COMB_CORING, last, &data)?;
         self.waiting.push_back((data, meta));
-        if let Some(decided) = self.detector.push_traced(&features) {
+        if let Some(decided) = self.detector.push_traced(features) {
             self.emit(decided, &mut out);
         }
         Ok(out)
@@ -103,10 +103,9 @@ impl Ivtc {
                 &data,
             );
             if self.overlay {
-                output_comb =
-                    analyze_frame(&self.layout, self.order, COMB_CORING, None, &picture, None)
-                        .ok()
-                        .map(|f| f.comb_c.max_block);
+                output_comb = comb_current(&self.layout, COMB_CORING, &picture)
+                    .ok()
+                    .map(|c| c.max_block);
             }
             let held = Held {
                 data: picture,

@@ -44,6 +44,23 @@ pub struct FrameFeatures {
     pub mean_luma: f64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DetectionFeatures {
+    pub comb_c: CombScore,
+    pub comb_p: Option<CombScore>,
+    pub sad_frame: Option<f64>,
+}
+
+impl From<&FrameFeatures> for DetectionFeatures {
+    fn from(f: &FrameFeatures) -> Self {
+        Self {
+            comb_c: f.comb_c,
+            comb_p: f.comb_p,
+            sad_frame: f.sad_frame,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Luma<'a> {
     data: &'a [u8],
@@ -68,16 +85,26 @@ impl<'a> Luma<'a> {
     }
 }
 
-fn cored_diff(a: u8, b: u8, coring: i32) -> i32 {
-    let d = i32::from(b) - i32::from(a);
-    if d.abs() <= coring { 0 } else { d }
+fn sign_row(a: &[u8], b: &[u8], coring: i16, out: &mut [i8]) {
+    for ((o, &x), &y) in out.iter_mut().zip(a).zip(b) {
+        let d = i16::from(y) - i16::from(x);
+        *o = i8::from(d > coring) - i8::from(d < -coring);
+    }
 }
 
-fn reversals(p: [u8; WINDOW_ROWS], coring: i32) -> u64 {
-    let d0 = cored_diff(p[0], p[1], coring);
-    let d1 = cored_diff(p[1], p[2], coring);
-    let d2 = cored_diff(p[2], p[3], coring);
-    u64::from(d0 * d1 < 0) + u64::from(d1 * d2 < 0)
+fn reversal_counts(before: &[i8], after: &[i8], counts: &mut [u32]) {
+    for ((a, b), count) in before
+        .chunks(BLOCK_WIDTH)
+        .zip(after.chunks(BLOCK_WIDTH))
+        .zip(counts)
+    {
+        *count = a
+            .iter()
+            .zip(b)
+            .map(|(&s, &t)| u8::from(s * t < 0))
+            .sum::<u8>()
+            .into();
+    }
 }
 
 fn comb_score(top: Luma, bottom: Luma, coring: i32) -> CombScore {
@@ -88,6 +115,7 @@ fn comb_score(top: Luma, bottom: Luma, coring: i32) -> CombScore {
     let blocks_y = windows.div_ceil(BLOCK_HEIGHT);
     let mut blocks = vec![0u64; blocks_x * blocks_y];
     let mut total = 0u64;
+    let coring = coring.clamp(0, 255) as i16;
 
     let pick = |y: usize| {
         if y.is_multiple_of(2) {
@@ -97,16 +125,25 @@ fn comb_score(top: Luma, bottom: Luma, coring: i32) -> CombScore {
         }
     };
 
-    for y in 0..windows {
-        let rows = [pick(y), pick(y + 1), pick(y + 2), pick(y + 3)];
-        let block_row = (y / BLOCK_HEIGHT) * blocks_x;
-        for x in 0..width {
-            let count = reversals([rows[0][x], rows[1][x], rows[2][x], rows[3][x]], coring);
-            if count != 0 {
-                total += count;
-                blocks[block_row + x / BLOCK_WIDTH] += count;
+    let mut before = vec![0i8; width];
+    let mut after = vec![0i8; width];
+    let mut counts = vec![0u32; blocks_x];
+    sign_row(pick(0), pick(1), coring, &mut before);
+    for k in 0..=height - WINDOW_ROWS + 1 {
+        sign_row(pick(k + 1), pick(k + 2), coring, &mut after);
+        reversal_counts(&before, &after, &mut counts);
+        let sum: u64 = counts.iter().map(|&c| u64::from(c)).sum();
+        for window in [(k < windows).then_some(k), k.checked_sub(1)]
+            .into_iter()
+            .flatten()
+        {
+            total += sum;
+            let row = (window / BLOCK_HEIGHT) * blocks_x;
+            for (block, &count) in blocks[row..row + blocks_x].iter_mut().zip(&counts) {
+                *block += u64::from(count);
             }
         }
+        std::mem::swap(&mut before, &mut after);
     }
 
     let max_block = blocks.iter().copied().max().unwrap_or(0);
@@ -116,39 +153,33 @@ fn comb_score(top: Luma, bottom: Luma, coring: i32) -> CombScore {
     }
 }
 
+fn row_sum(row: &[u8]) -> u64 {
+    row.iter().map(|&x| u32::from(x)).sum::<u32>().into()
+}
+
+fn row_sad(a: &[u8], b: &[u8]) -> u64 {
+    a.iter()
+        .zip(b)
+        .map(|(&x, &y)| u32::from(x.abs_diff(y)))
+        .sum::<u32>()
+        .into()
+}
+
 fn field_sad(a: Luma, parity_a: usize, b: Luma, parity_b: usize) -> f64 {
     let rows = a.height / 2;
-    let mut sum = 0u64;
-    for k in 0..rows {
-        let ra = a.row(2 * k + parity_a);
-        let rb = b.row(2 * k + parity_b);
-        sum += ra
-            .iter()
-            .zip(rb)
-            .map(|(&x, &y)| u64::from(x.abs_diff(y)))
-            .sum::<u64>();
-    }
+    let sum: u64 = (0..rows)
+        .map(|k| row_sad(a.row(2 * k + parity_a), b.row(2 * k + parity_b)))
+        .sum();
     sum as f64 / (rows * a.width) as f64
 }
 
 fn frame_sad(a: Luma, b: Luma) -> f64 {
-    let mut sum = 0u64;
-    for y in 0..a.height {
-        sum += a
-            .row(y)
-            .iter()
-            .zip(b.row(y))
-            .map(|(&x, &z)| u64::from(x.abs_diff(z)))
-            .sum::<u64>();
-    }
+    let sum: u64 = (0..a.height).map(|y| row_sad(a.row(y), b.row(y))).sum();
     sum as f64 / (a.height * a.width) as f64
 }
 
 fn mean_luma(a: Luma) -> f64 {
-    let mut sum = 0u64;
-    for y in 0..a.height {
-        sum += a.row(y).iter().map(|&x| u64::from(x)).sum::<u64>();
-    }
+    let sum: u64 = (0..a.height).map(|y| row_sum(a.row(y))).sum();
     sum as f64 / (a.height * a.width) as f64
 }
 
@@ -160,14 +191,12 @@ fn arrange<'a>(first_parity: usize, anchor: Luma<'a>, other: Luma<'a>) -> (Luma<
     }
 }
 
-pub fn analyze_frame(
+fn check_sizes(
     layout: &Nv12Layout,
-    order: FieldOrder,
-    coring: u8,
-    prev: Option<&[u8]>,
     cur: &[u8],
+    prev: Option<&[u8]>,
     next: Option<&[u8]>,
-) -> Result<FrameFeatures, FeatureError> {
+) -> Result<(), FeatureError> {
     if (layout.height as usize) < WINDOW_ROWS {
         return Err(FeatureError::PictureTooSmall);
     }
@@ -178,6 +207,49 @@ pub fn analyze_frame(
     {
         return Err(FeatureError::FrameTooShort);
     }
+    Ok(())
+}
+
+pub fn comb_current(
+    layout: &Nv12Layout,
+    coring: u8,
+    cur: &[u8],
+) -> Result<CombScore, FeatureError> {
+    check_sizes(layout, cur, None, None)?;
+    let cur = Luma::new(cur, layout);
+    Ok(comb_score(cur, cur, i32::from(coring)))
+}
+
+pub fn analyze_detection(
+    layout: &Nv12Layout,
+    order: FieldOrder,
+    coring: u8,
+    prev: Option<&[u8]>,
+    cur: &[u8],
+) -> Result<DetectionFeatures, FeatureError> {
+    check_sizes(layout, cur, prev, None)?;
+    let coring = i32::from(coring);
+    let cur = Luma::new(cur, layout);
+    let prev = prev.map(|d| Luma::new(d, layout));
+    Ok(DetectionFeatures {
+        comb_c: comb_score(cur, cur, coring),
+        comb_p: prev.map(|p| {
+            let (top, bottom) = arrange(order.first_parity(), cur, p);
+            comb_score(top, bottom, coring)
+        }),
+        sad_frame: prev.map(|p| frame_sad(cur, p)),
+    })
+}
+
+pub fn analyze_frame(
+    layout: &Nv12Layout,
+    order: FieldOrder,
+    coring: u8,
+    prev: Option<&[u8]>,
+    cur: &[u8],
+    next: Option<&[u8]>,
+) -> Result<FrameFeatures, FeatureError> {
+    check_sizes(layout, cur, prev, next)?;
 
     let coring = i32::from(coring);
     let first = order.first_parity();
@@ -396,5 +468,92 @@ mod tests {
         assert_close(r.comb_c.mean, 2.0 * f64::from(H - 3) / f64::from(H));
         assert_close(r.sad_co, 150.0);
         assert_close(r.mean_luma, 125.0);
+    }
+
+    fn reference_comb_score(top: Luma, bottom: Luma, coring: i32) -> CombScore {
+        let cored = |a: u8, b: u8| {
+            let d = i32::from(b) - i32::from(a);
+            if d.abs() <= coring { 0 } else { d }
+        };
+        let (width, height) = (top.width, top.height);
+        let windows = height - WINDOW_ROWS + 1;
+        let blocks_x = width.div_ceil(BLOCK_WIDTH);
+        let mut blocks = vec![0u64; blocks_x * windows.div_ceil(BLOCK_HEIGHT)];
+        let mut total = 0u64;
+        let pick = |y: usize| {
+            if y.is_multiple_of(2) {
+                top.row(y)
+            } else {
+                bottom.row(y)
+            }
+        };
+        for y in 0..windows {
+            let rows = [pick(y), pick(y + 1), pick(y + 2), pick(y + 3)];
+            for x in 0..width {
+                let d0 = cored(rows[0][x], rows[1][x]);
+                let d1 = cored(rows[1][x], rows[2][x]);
+                let d2 = cored(rows[2][x], rows[3][x]);
+                let count = u64::from(d0 * d1 < 0) + u64::from(d1 * d2 < 0);
+                total += count;
+                blocks[(y / BLOCK_HEIGHT) * blocks_x + x / BLOCK_WIDTH] += count;
+            }
+        }
+        CombScore {
+            mean: total as f64 / (width * height) as f64,
+            max_block: blocks.iter().copied().max().unwrap_or(0) as f64
+                / (BLOCK_WIDTH * BLOCK_HEIGHT) as f64,
+        }
+    }
+
+    fn pseudo_random(len: usize, seed: u32, amplitude: u32) -> Vec<u8> {
+        let mut state = seed;
+        (0..len)
+            .map(|i| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                ((i % 61) as u32 * 3 + state % (amplitude + 1)).min(255) as u8
+            })
+            .collect()
+    }
+
+    #[test]
+    fn comb_score_matches_the_straightforward_implementation() {
+        for (w, h) in [(16, 4), (18, 6), (38, 70), (64, 64), (100, 132), (48, 200)] {
+            let layout = Nv12Layout::packed(w, h).unwrap();
+            for (seed, amplitude) in [(1, 0), (2, 3), (3, 40), (4, 255)] {
+                let a = pseudo_random(layout.frame_size(), seed, amplitude);
+                let b = pseudo_random(layout.frame_size(), seed + 10, amplitude);
+                for coring in [0, 4, 30, 255] {
+                    let (top, bottom) = (Luma::new(&a, &layout), Luma::new(&b, &layout));
+                    assert_eq!(
+                        comb_score(top, bottom, coring),
+                        reference_comb_score(top, bottom, coring),
+                        "{w}x{h} seed={seed} amplitude={amplitude} coring={coring}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn detection_features_match_the_full_analysis() {
+        let layout = Nv12Layout::packed(64, 40).unwrap();
+        let prev = pseudo_random(layout.frame_size(), 7, 30);
+        let cur = pseudo_random(layout.frame_size(), 8, 30);
+        for order in [FieldOrder::TopFirst, FieldOrder::BottomFirst] {
+            let full = analyze_frame(&layout, order, 4, Some(&prev), &cur, None).unwrap();
+            let lite = analyze_detection(&layout, order, 4, Some(&prev), &cur).unwrap();
+            assert_eq!(lite, DetectionFeatures::from(&full));
+            let first = analyze_detection(&layout, order, 4, None, &cur).unwrap();
+            assert_eq!(first.comb_c, full.comb_c);
+            assert_eq!((first.comb_p, first.sad_frame), (None, None));
+        }
+        assert_eq!(
+            comb_current(&layout, 4, &cur).unwrap(),
+            analyze_frame(&layout, FieldOrder::TopFirst, 4, None, &cur, None)
+                .unwrap()
+                .comb_c
+        );
     }
 }
