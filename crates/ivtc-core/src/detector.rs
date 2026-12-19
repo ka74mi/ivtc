@@ -51,6 +51,8 @@ pub struct FrameTrace {
     pub state: Option<usize>,
     pub fits: Option<bool>,
     pub kind: Option<Comb>,
+    pub lock_break: bool,
+    pub lock_breaks: usize,
     pub two_two: bool,
     pub used: Option<usize>,
     pub weave_by_lock: bool,
@@ -71,6 +73,8 @@ struct Observed {
     state: Option<usize>,
     fits: Option<bool>,
     kind: Option<Comb>,
+    lock_break: bool,
+    lock_breaks: usize,
 }
 
 struct Pending {
@@ -107,6 +111,7 @@ pub struct Detector {
     two_two: bool,
     pending: VecDeque<Pending>,
     last_drop: Option<usize>,
+    lock_breaks: usize,
 }
 
 fn difference(c: f64, p: f64) -> f64 {
@@ -202,7 +207,7 @@ impl Detector {
 
         let (threshold, event) = self.comb_event(features);
         let event = event.filter(|_| !scene_change);
-        self.update_lock(index, event);
+        let lock_break = self.update_lock(index, event);
 
         self.pending.push_back(Pending {
             index,
@@ -222,6 +227,8 @@ impl Detector {
                     .zip(self.lock)
                     .map(|(e, lock)| candidates(e, index).contains(&lock)),
                 kind: None,
+                lock_break,
+                lock_breaks: self.lock_breaks,
             },
             lock: None,
             two_two: false,
@@ -278,7 +285,8 @@ impl Detector {
         (Some(threshold), event)
     }
 
-    fn update_lock(&mut self, index: usize, event: Option<Comb>) {
+    fn update_lock(&mut self, index: usize, event: Option<Comb>) -> bool {
+        let previous = self.lock;
         if let Some(event) = event {
             let hits = candidates(event, index);
             for (r, score) in self.scores.iter_mut().enumerate() {
@@ -301,6 +309,11 @@ impl Detector {
             }
             lock => lock,
         };
+        let lock_break = previous.is_some() && previous != self.lock;
+        if lock_break {
+            self.lock_breaks += 1;
+        }
+        lock_break
     }
 
     fn update_two_two(
@@ -389,6 +402,8 @@ impl Detector {
             state: o.state,
             fits: o.fits,
             kind: o.kind,
+            lock_break: o.lock_break,
+            lock_breaks: o.lock_breaks,
             two_two: frame.two_two,
             used: lock,
             weave_by_lock: frame.weave.is_none(),
