@@ -21,6 +21,7 @@ const SC_MIN_SAD: f64 = 20.0;
 const SC_RATIO: f64 = 3.0;
 const SC_BASE_FRAMES: usize = 8;
 const SC_DECAY: f64 = 0.5;
+const SC_CLUSTER_FRAMES: usize = 45;
 
 const HIT_SCORE: f64 = 1.0;
 const MISS_SCORE: f64 = 2.0;
@@ -112,6 +113,7 @@ pub struct Detector {
     pending: VecDeque<Pending>,
     last_drop: Option<usize>,
     lock_breaks: usize,
+    last_scene_change: Option<usize>,
 }
 
 fn difference(c: f64, p: f64) -> f64 {
@@ -200,8 +202,14 @@ impl Detector {
         let scene_change = self.scene_change(features.sad_frame);
         if scene_change {
             self.finalize_pending();
-            for score in &mut self.scores {
-                *score *= SC_DECAY;
+            let clustered = self
+                .last_scene_change
+                .is_some_and(|last| index - last <= SC_CLUSTER_FRAMES);
+            self.last_scene_change = Some(index);
+            if !clustered {
+                for score in &mut self.scores {
+                    *score *= SC_DECAY;
+                }
             }
         }
 

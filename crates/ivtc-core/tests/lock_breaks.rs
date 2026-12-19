@@ -114,3 +114,50 @@ fn the_count_is_cumulative_at_each_frame() {
     assert!(counts.windows(2).all(|w| w[0] <= w[1]));
     assert_eq!(breaks(&traces), 2);
 }
+
+#[test]
+fn a_still_flashback_with_scene_changes_every_second_keeps_the_lock() {
+    let mut scenes = vec![scene(90, Motion::Moving(LOCK))];
+    scenes.extend((0..5).map(|_| scene(30, Motion::Still)));
+    scenes.push(scene(60, Motion::Moving(LOCK)));
+    let tail = 90 + 5 * 30;
+    let stray = stray_slot(tail + 1);
+    let traces = run(features(&scenes, &[stray]));
+    assert_eq!(breaks(&traces), 0);
+    assert!(traces.iter().all(|t| t.state == Some(LOCK) || t.index < 40));
+}
+
+fn halves_at(gap: usize) -> bool {
+    let scenes = [
+        scene(90, Motion::Moving(LOCK)),
+        scene(gap, Motion::Still),
+        scene(30, Motion::Still),
+    ];
+    let traces = run(features(&scenes, &[]));
+    let second = 90 + gap;
+    let before = traces[second - 1].scores[LOCK];
+    let after = traces[second].scores[LOCK];
+    assert!(before > 0.0);
+    (after / before - 0.5).abs() < 1e-9
+}
+
+#[test]
+fn scene_changes_within_the_window_decay_the_scores_once() {
+    assert!(!halves_at(1));
+    assert!(!halves_at(30));
+    assert!(!halves_at(45));
+}
+
+#[test]
+fn a_scene_change_after_the_window_decays_the_scores_again() {
+    assert!(halves_at(46));
+    assert!(halves_at(60));
+}
+
+#[test]
+fn a_chain_of_close_scene_changes_stays_one_cluster() {
+    let mut scenes = vec![scene(90, Motion::Moving(LOCK))];
+    scenes.extend((0..10).map(|_| scene(40, Motion::Still)));
+    let traces = run(features(&scenes, &[]));
+    assert_eq!(traces[90 + 9 * 40].scores[LOCK], traces[90].scores[LOCK]);
+}
