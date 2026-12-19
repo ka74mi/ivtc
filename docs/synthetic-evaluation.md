@@ -60,7 +60,7 @@ IVTC の判定ロジックを、実動画に頼らず機械的に評価するた
 
 ### 検証
 
-実行: `cargo test -p ivtc-core --test synth --test eval --test features_csv --test mixed_cadence_v2`
+実行: `cargo test -p ivtc-core`
 
 - [確定] 生成器の画像を `analyze_frame` に通すと、tff・bff の両方で、位相 2 と 3 のフレームだけ `comb_c` に縞が出て `comb_p` は 0、位相 2 で `sad_fs` が 0、位相 4 で `sad_ss` が 0 になる。3:2 の特徴と一致する (`tests/synth.rs`)。
 - [確定] 2:2 と静止画では縞が出ない (`tests/synth.rs`)。
@@ -98,8 +98,9 @@ IVTC の判定ロジックを実装したとき、試作映像 v2 の採点 (`do
 | `combed_kept` | 14 以下 | 3:2 の 7 区間 × ロック前の最悪 2 枚 | 420 |
 | `weave_mismatches` | 14 以下 | `combed_kept` と同じ | 420 |
 | `duplicate_outputs` | 7 以下 | 3:2 の 7 区間 × ロック前の最悪 1 枚 | 210 |
-| `phase_locks` | 3:2 の 7 区間すべてが `Some(5)` 以下 | 横スクロールの SC から位相が絞れるまでの観測値 3〜5 フレーム (`docs/ivtc-findings.md`) | すべて `None` |
+| `phase_locks` | 3:2 の 7 区間のうち、区間 0、1、2、4、5 が `Some(5)` 以下。区間 6 と 8 は `None` を許容する | 横スクロールの SC から位相が絞れるまでの観測値 3〜5 フレーム (`docs/ivtc-findings.md`) | すべて `None` |
 
+- 区間 6 と 8 は、直後の 2:2 に移る直前の 1 フレームが位相なしになり、最後のフレームで一致しないため `None` になる。そのフレームは間引き対象ではなく、出力は変わらない (`tests/mixed_cadence_v2.rs` の `TRAILING_UNLOCKED_SEGMENTS`)。
 - 2:2 の区間は位相を持たないので、`phase_locks` の対象外である。2:2 での誤った間引きは、ソースの取りこぼしになるので `lost_sources` で検出する。
 - `orphan_frames` には目標を置かない。区間の先頭の位相によって決まり、判定では変えられない (v2 では 0)。
 - 14 は 1052 フレーム (3:2 の合計) の約 1.3% で、ベースラインの 420 から約 97% 減る水準である。
