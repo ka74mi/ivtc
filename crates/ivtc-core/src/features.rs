@@ -31,6 +31,118 @@ pub struct CombScore {
     pub max_block: f64,
 }
 
+pub const ZONES: usize = 2;
+pub const REST: usize = 0;
+pub const TELOP: usize = 1;
+
+const TELOP_START_PERCENT: usize = 85;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Zones {
+    telop_row: usize,
+}
+
+impl Zones {
+    pub const fn none() -> Self {
+        Self {
+            telop_row: usize::MAX,
+        }
+    }
+
+    pub const fn new(telop_row: usize) -> Self {
+        Self { telop_row }
+    }
+
+    pub fn for_layout(layout: &Nv12Layout) -> Self {
+        Self::new((layout.height as usize * TELOP_START_PERCENT / 100 / BLOCK_HEIGHT).max(1))
+    }
+
+    fn zone(&self, block_y: usize) -> usize {
+        if block_y >= self.telop_row {
+            TELOP
+        } else {
+            REST
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Zone {
+    pub sum: f64,
+    pub area: f64,
+    pub max_block: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ZonedComb(pub [Zone; ZONES]);
+
+impl ZonedComb {
+    pub fn whole(score: CombScore) -> Self {
+        let mut zones = [Zone::default(); ZONES];
+        zones[REST] = Zone {
+            sum: score.mean,
+            area: 1.0,
+            max_block: score.max_block,
+        };
+        Self(zones)
+    }
+
+    pub fn max_block(&self, zone: usize) -> f64 {
+        self.0[zone].max_block
+    }
+
+    pub fn combine(&self, telop_excluded: bool) -> CombScore {
+        let mut sum = 0.0;
+        let mut area = 0.0;
+        let mut max_block: f64 = 0.0;
+        for (zone, z) in self.0.iter().enumerate() {
+            if zone == TELOP && telop_excluded {
+                continue;
+            }
+            sum += z.sum;
+            area += z.area;
+            max_block = max_block.max(z.max_block);
+        }
+        CombScore {
+            mean: if area > 0.0 { sum / area } else { 0.0 },
+            max_block,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ZonedFeatures {
+    pub comb_c: ZonedComb,
+    pub comb_p: Option<ZonedComb>,
+    pub sad_frame: Option<f64>,
+}
+
+impl ZonedFeatures {
+    pub fn combine(&self, telop_excluded: bool) -> DetectionFeatures {
+        DetectionFeatures {
+            comb_c: self.comb_c.combine(telop_excluded),
+            comb_p: self.comb_p.map(|p| p.combine(telop_excluded)),
+            sad_frame: self.sad_frame,
+        }
+    }
+}
+
+impl From<DetectionFeatures> for ZonedFeatures {
+    fn from(f: DetectionFeatures) -> Self {
+        Self {
+            comb_c: ZonedComb::whole(f.comb_c),
+            comb_p: f.comb_p.map(ZonedComb::whole),
+            sad_frame: f.sad_frame,
+        }
+    }
+}
+
+impl From<&FrameFeatures> for ZonedFeatures {
+    fn from(f: &FrameFeatures) -> Self {
+        DetectionFeatures::from(f).into()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FrameFeatures {
     pub comb_c: CombScore,
@@ -107,14 +219,13 @@ fn reversal_counts(before: &[i8], after: &[i8], counts: &mut [u32]) {
     }
 }
 
-fn comb_score(top: Luma, bottom: Luma, coring: i32) -> CombScore {
+fn comb_zones(top: Luma, bottom: Luma, coring: i32, zones: &Zones) -> ZonedComb {
     let width = top.width;
     let height = top.height;
     let windows = height - WINDOW_ROWS + 1;
     let blocks_x = width.div_ceil(BLOCK_WIDTH);
     let blocks_y = windows.div_ceil(BLOCK_HEIGHT);
     let mut blocks = vec![0u64; blocks_x * blocks_y];
-    let mut total = 0u64;
     let coring = coring.clamp(0, 255) as i16;
 
     let pick = |y: usize| {
@@ -132,12 +243,10 @@ fn comb_score(top: Luma, bottom: Luma, coring: i32) -> CombScore {
     for k in 0..=height - WINDOW_ROWS + 1 {
         sign_row(pick(k + 1), pick(k + 2), coring, &mut after);
         reversal_counts(&before, &after, &mut counts);
-        let sum: u64 = counts.iter().map(|&c| u64::from(c)).sum();
         for window in [(k < windows).then_some(k), k.checked_sub(1)]
             .into_iter()
             .flatten()
         {
-            total += sum;
             let row = (window / BLOCK_HEIGHT) * blocks_x;
             for (block, &count) in blocks[row..row + blocks_x].iter_mut().zip(&counts) {
                 *block += u64::from(count);
@@ -146,11 +255,27 @@ fn comb_score(top: Luma, bottom: Luma, coring: i32) -> CombScore {
         std::mem::swap(&mut before, &mut after);
     }
 
-    let max_block = blocks.iter().copied().max().unwrap_or(0);
-    CombScore {
-        mean: total as f64 / (width * height) as f64,
-        max_block: max_block as f64 / (BLOCK_WIDTH * BLOCK_HEIGHT) as f64,
+    let mut out = [Zone::default(); ZONES];
+    for (i, &count) in blocks.iter().enumerate() {
+        let (block_x, block_y) = (i % blocks_x, i / blocks_x);
+        let cols = BLOCK_WIDTH.min(width - block_x * BLOCK_WIDTH);
+        let rows = if block_y + 1 == blocks_y {
+            height - block_y * BLOCK_HEIGHT
+        } else {
+            BLOCK_HEIGHT
+        };
+        let zone = &mut out[zones.zone(block_y)];
+        zone.sum += count as f64;
+        zone.area += (cols * rows) as f64;
+        zone.max_block = zone
+            .max_block
+            .max(count as f64 / (BLOCK_WIDTH * BLOCK_HEIGHT) as f64);
     }
+    ZonedComb(out)
+}
+
+fn comb_score(top: Luma, bottom: Luma, coring: i32) -> CombScore {
+    comb_zones(top, bottom, coring, &Zones::none()).combine(false)
 }
 
 fn row_sum(row: &[u8]) -> u64 {
@@ -224,18 +349,19 @@ pub fn analyze_detection(
     layout: &Nv12Layout,
     order: FieldOrder,
     coring: u8,
+    zones: &Zones,
     prev: Option<&[u8]>,
     cur: &[u8],
-) -> Result<DetectionFeatures, FeatureError> {
+) -> Result<ZonedFeatures, FeatureError> {
     check_sizes(layout, cur, prev, None)?;
     let coring = i32::from(coring);
     let cur = Luma::new(cur, layout);
     let prev = prev.map(|d| Luma::new(d, layout));
-    Ok(DetectionFeatures {
-        comb_c: comb_score(cur, cur, coring),
+    Ok(ZonedFeatures {
+        comb_c: comb_zones(cur, cur, coring, zones),
         comb_p: prev.map(|p| {
             let (top, bottom) = arrange(order.first_parity(), cur, p);
-            comb_score(top, bottom, coring)
+            comb_zones(top, bottom, coring, zones)
         }),
         sad_frame: prev.map(|p| frame_sad(cur, p)),
     })
@@ -541,13 +667,15 @@ mod tests {
         let layout = Nv12Layout::packed(64, 40).unwrap();
         let prev = pseudo_random(layout.frame_size(), 7, 30);
         let cur = pseudo_random(layout.frame_size(), 8, 30);
-        for order in [FieldOrder::TopFirst, FieldOrder::BottomFirst] {
-            let full = analyze_frame(&layout, order, 4, Some(&prev), &cur, None).unwrap();
-            let lite = analyze_detection(&layout, order, 4, Some(&prev), &cur).unwrap();
-            assert_eq!(lite, DetectionFeatures::from(&full));
-            let first = analyze_detection(&layout, order, 4, None, &cur).unwrap();
-            assert_eq!(first.comb_c, full.comb_c);
-            assert_eq!((first.comb_p, first.sad_frame), (None, None));
+        for zones in [Zones::none(), Zones::new(1), Zones::for_layout(&layout)] {
+            for order in [FieldOrder::TopFirst, FieldOrder::BottomFirst] {
+                let full = analyze_frame(&layout, order, 4, Some(&prev), &cur, None).unwrap();
+                let lite = analyze_detection(&layout, order, 4, &zones, Some(&prev), &cur).unwrap();
+                assert_eq!(lite.combine(false), DetectionFeatures::from(&full));
+                let first = analyze_detection(&layout, order, 4, &zones, None, &cur).unwrap();
+                assert_eq!(first.combine(false).comb_c, full.comb_c);
+                assert_eq!((first.comb_p, first.sad_frame), (None, None));
+            }
         }
         assert_eq!(
             comb_current(&layout, 4, &cur).unwrap(),
@@ -555,5 +683,32 @@ mod tests {
                 .unwrap()
                 .comb_c
         );
+    }
+
+    #[test]
+    fn zones_split_the_blocks_and_exclusion_leaves_the_rest() {
+        let layout = Nv12Layout::packed(64, 128).unwrap();
+        let (a, b) = (
+            pseudo_random(layout.frame_size(), 21, 255),
+            pseudo_random(layout.frame_size(), 22, 255),
+        );
+        let (top, bottom) = (Luma::new(&a, &layout), Luma::new(&b, &layout));
+        let zones = Zones::new(3);
+        let zoned = comb_zones(top, bottom, 4, &zones);
+        let whole = comb_score(top, bottom, 4);
+        assert_eq!(zoned.combine(false), whole);
+        let area: f64 = zoned.0.iter().map(|z| z.area).sum();
+        assert_eq!(area, 64.0 * 128.0);
+        assert!(zoned.0.iter().all(|z| z.area > 0.0));
+        let rest = zoned.combine(true);
+        assert_eq!(rest.max_block, zoned.max_block(REST));
+        assert_eq!(rest.mean, zoned.0[REST].sum / zoned.0[REST].area);
+        assert_eq!(zoned.max_block(TELOP).max(rest.max_block), whole.max_block);
+    }
+
+    #[test]
+    fn the_telop_zone_starts_at_the_block_row_below_85_percent_of_the_height() {
+        let layout = Nv12Layout::packed(1920, 1080).unwrap();
+        assert_eq!(Zones::for_layout(&layout), Zones::new(28));
     }
 }
