@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
-use crate::decision::Weave;
-use crate::detector::{Comb, FrameTrace, expected_comb};
+use crate::decision::{Decision, Weave};
+use crate::detector::{COMB_THRESHOLD, Comb, FrameTrace, PERIOD, SCORE_CAP};
 use crate::font::{GLYPH_WIDTH, glyph};
 use crate::nv12::Nv12Layout;
 
@@ -24,7 +24,7 @@ const MARKER: usize = 4;
 const COMB_Y: usize = PAD + 2 * TEXT + 4;
 const PREVIOUS_Y: usize = COMB_Y + COMB + 2;
 const SCORE_Y: usize = PREVIOUS_Y + COMB + 2;
-const LOCK_Y: usize = SCORE_Y + 5 * SCORE + 2;
+const LOCK_Y: usize = SCORE_Y + PERIOD * SCORE + 2;
 const MARK_Y: usize = LOCK_Y + LOCK + 2;
 const ZONE_Y: usize = MARK_Y + ROW + 2;
 const WEAVE_Y: usize = ZONE_Y + ROW + 2;
@@ -34,8 +34,6 @@ const PANEL_W: usize = PAD * 2 + LABEL + COLUMNS * CELL;
 const PANEL_H: usize = OUT_Y + COMB + PAD;
 
 const COMB_FULL: f64 = 2.0;
-const COMB_THRESHOLD: f64 = 0.6;
-const SCORE_FULL: f64 = 16.0;
 const HISTORY_MAX: usize = COLUMNS + 8;
 
 type Rgb = (u8, u8, u8);
@@ -172,61 +170,123 @@ fn weave_letter(weave: Weave) -> &'static str {
     }
 }
 
-fn seconds(entry: &Entry) -> Option<f64> {
-    entry.time.map(|t| t as f64 / 1e7)
+fn seconds(time: Option<i64>) -> Option<f64> {
+    time.map(|t| t as f64 / 1e7)
 }
 
 pub fn log_line(entry: &Entry) -> String {
-    let t = &entry.trace;
-    let scores: Vec<String> = t.scores.iter().map(|s| format!("{s:.1}")).collect();
+    let Entry {
+        trace,
+        time,
+        output_comb,
+    } = *entry;
+    let FrameTrace {
+        index,
+        comb_c,
+        comb_p,
+        mean_c,
+        mean_p,
+        sad,
+        threshold,
+        event,
+        scene_change,
+        scene_change_clustered,
+        scores,
+        state,
+        expected: _,
+        fits,
+        kind,
+        lock_break: _,
+        lock_breaks,
+        telop_excluded,
+        telop_evidence,
+        logo_excluded,
+        logo_evidence,
+        two_two,
+        used,
+        weave_by_lock,
+        decision: Decision { weave, drop, phase },
+    } = trace;
+    let scores: Vec<String> = scores.iter().map(|s| format!("{s:.1}")).collect();
     format!(
         "ivtc #{} t={} c={} p={} mc={} mp={} sad={} thr={} ev={} sc={} scc={} state={} used={} pos={} fit={} kind={} cb={} tl={} lg={} tt={} w={} wl={} drop={} out={} s={}",
-        t.index,
-        number(seconds(entry), 3),
-        number(Some(t.comb_c), 3),
-        number(t.comb_p, 3),
-        number(Some(t.mean_c), 3),
-        number(t.mean_p, 3),
-        number(t.sad, 2),
-        number(t.threshold, 2),
-        side(t.event),
-        u8::from(t.scene_change),
-        u8::from(t.scene_change_clustered),
-        index_or_dash(t.state),
-        index_or_dash(t.used),
-        index_or_dash(t.decision.phase.map(usize::from)),
-        t.fits.map_or("-", |f| if f { "1" } else { "0" }),
-        side(t.kind),
-        t.lock_breaks,
-        u8::from(t.telop_excluded) + u8::from(t.telop_evidence),
-        u8::from(t.logo_excluded) + u8::from(t.logo_evidence),
-        u8::from(t.two_two),
-        weave_letter(t.decision.weave),
-        u8::from(t.weave_by_lock),
-        u8::from(t.decision.drop),
-        number(entry.output_comb, 3),
+        index,
+        number(seconds(time), 3),
+        number(Some(comb_c), 3),
+        number(comb_p, 3),
+        number(Some(mean_c), 3),
+        number(mean_p, 3),
+        number(sad, 2),
+        number(threshold, 2),
+        side(event),
+        u8::from(scene_change),
+        u8::from(scene_change_clustered),
+        index_or_dash(state),
+        index_or_dash(used),
+        index_or_dash(phase.map(usize::from)),
+        fits.map_or("-", |f| if f { "1" } else { "0" }),
+        side(kind),
+        lock_breaks,
+        u8::from(telop_excluded) + u8::from(telop_evidence),
+        u8::from(logo_excluded) + u8::from(logo_evidence),
+        u8::from(two_two),
+        weave_letter(weave),
+        u8::from(weave_by_lock),
+        u8::from(drop),
+        number(output_comb, 3),
         scores.join(","),
     )
 }
 
 fn header(entry: &Entry) -> [String; 2] {
-    let t = &entry.trace;
+    let Entry {
+        trace,
+        time,
+        output_comb,
+    } = *entry;
+    let FrameTrace {
+        index,
+        comb_c,
+        comb_p,
+        mean_c: _,
+        mean_p: _,
+        sad: _,
+        threshold,
+        event,
+        scene_change,
+        scene_change_clustered,
+        scores: _,
+        state,
+        expected: _,
+        fits,
+        kind: _,
+        lock_break: _,
+        lock_breaks,
+        telop_excluded,
+        telop_evidence: _,
+        logo_excluded,
+        logo_evidence: _,
+        two_two,
+        used: _,
+        weave_by_lock: _,
+        decision: Decision { weave, drop, phase },
+    } = trace;
     let mut first = format!(
         "#{} T={} LOCK={} CB={} POS={} W={}",
-        t.index,
-        number(seconds(entry), 1),
-        index_or_dash(t.state),
-        t.lock_breaks,
-        index_or_dash(t.decision.phase.map(usize::from)),
-        weave_letter(t.decision.weave),
+        index,
+        number(seconds(time), 1),
+        index_or_dash(state),
+        lock_breaks,
+        index_or_dash(phase.map(usize::from)),
+        weave_letter(weave),
     );
     for (on, word) in [
-        (t.decision.drop, " DROP"),
-        (t.scene_change, " SC"),
-        (t.scene_change_clustered, " CL"),
-        (t.telop_excluded, " TLP"),
-        (t.logo_excluded, " LOGO"),
-        (t.two_two, " 2:2"),
+        (drop, " DROP"),
+        (scene_change, " SC"),
+        (scene_change_clustered, " CL"),
+        (telop_excluded, " TLP"),
+        (logo_excluded, " LOGO"),
+        (two_two, " 2:2"),
     ] {
         if on {
             first.push_str(word);
@@ -234,12 +294,12 @@ fn header(entry: &Entry) -> [String; 2] {
     }
     let second = format!(
         "C={} P={} OUT={} THR={} EV={} FIT={}",
-        number(Some(t.comb_c), 2),
-        number(t.comb_p, 2),
-        number(entry.output_comb, 2),
-        number(t.threshold, 2),
-        side(t.event),
-        t.fits.map_or("-", |f| if f { "OK" } else { "NG" }),
+        number(Some(comb_c), 2),
+        number(comb_p, 2),
+        number(output_comb, 2),
+        number(threshold, 2),
+        side(event),
+        fits.map_or("-", |f| if f { "OK" } else { "NG" }),
     );
     [first, second]
 }
@@ -280,7 +340,7 @@ pub fn draw(data: &mut [u8], layout: &Nv12Layout, history: &VecDeque<Entry>, cur
     };
     label(&mut cv, COMB_Y, COMB, 2, "C COMB");
     label(&mut cv, PREVIOUS_Y, COMB, 2, "P COMB");
-    for r in 0..5 {
+    for r in 0..PERIOD {
         label(&mut cv, SCORE_Y + r * SCORE, SCORE, 1, &format!("R{r}"));
     }
     label(&mut cv, LOCK_Y, LOCK, 2, "LOCK");
@@ -295,37 +355,67 @@ pub fn draw(data: &mut [u8], layout: &Nv12Layout, history: &VecDeque<Entry>, cur
         cv.luma(gx, y(row + COMB - line), COLUMNS * CELL, 1, 90);
     }
 
-    let mut previous_state = None;
     for entry in history.iter().filter(|e| e.trace.index >= first) {
-        let t = &entry.trace;
-        let x = gx + (t.index - first) * CELL;
-        let changed = previous_state.is_some_and(|s| s != t.state);
-        previous_state = Some(t.state);
+        let Entry {
+            trace,
+            time: _,
+            output_comb,
+        } = *entry;
+        let FrameTrace {
+            index,
+            comb_c,
+            comb_p,
+            mean_c: _,
+            mean_p: _,
+            sad: _,
+            threshold: _,
+            event,
+            scene_change,
+            scene_change_clustered,
+            scores,
+            state,
+            expected,
+            fits,
+            kind: _,
+            lock_break,
+            lock_breaks: _,
+            telop_excluded,
+            telop_evidence,
+            logo_excluded,
+            logo_evidence,
+            two_two,
+            used: _,
+            weave_by_lock,
+            decision:
+                Decision {
+                    weave,
+                    drop,
+                    phase: _,
+                },
+        } = trace;
+        let x = gx + (index - first) * CELL;
 
-        let c_color = if t.event == Some(Comb::Current) {
+        let c_color = if event == Some(Comb::Current) {
             AMBER
         } else {
             AMBER_DIM
         };
-        let p_color = if t.event == Some(Comb::Previous) {
+        let p_color = if event == Some(Comb::Previous) {
             BLUE
         } else {
             BLUE_DIM
         };
-        cv.bar(x, y(COMB_Y), t.comb_c, c_color);
-        if let Some(p) = t.comb_p {
+        cv.bar(x, y(COMB_Y), comb_c, c_color);
+        if let Some(p) = comb_p {
             cv.bar(x, y(PREVIOUS_Y), p, p_color);
         }
-        if let Some(lock) = t.state {
-            let (expect_c, expect_p) = expected_comb(lock, t.index);
-            for (expected, row) in [(expect_c, COMB_Y), (expect_p, PREVIOUS_Y)] {
-                if expected {
-                    cv.fill(x, y(row), BAR, MARKER, WHITE);
-                }
-            }
+        match expected {
+            Some(Comb::Current) => cv.fill(x, y(COMB_Y), BAR, MARKER, WHITE),
+            Some(Comb::Previous) => cv.fill(x, y(PREVIOUS_Y), BAR, MARKER, WHITE),
+            None => {}
         }
-        if t.fits == Some(false) {
-            let row = if t.event == Some(Comb::Current) {
+        if fits == Some(false) {
+            let row = if event == Some(Comb::Current) {
                 COMB_Y
             } else {
                 PREVIOUS_Y
@@ -333,9 +423,9 @@ pub fn draw(data: &mut [u8], layout: &Nv12Layout, history: &VecDeque<Entry>, cur
             cv.fill(x, y(row + COMB - MARKER), BAR, MARKER, RED);
         }
 
-        for (r, score) in t.scores.iter().enumerate() {
-            let level = (24.0 + 231.0 * (score / SCORE_FULL).clamp(0.0, 1.0)) as u8;
-            let rgb = if t.state == Some(r) {
+        for (r, score) in scores.iter().enumerate() {
+            let level = (24.0 + 231.0 * (score / SCORE_CAP).clamp(0.0, 1.0)) as u8;
+            let rgb = if state == Some(r) {
                 tint(level, (70, 230, 120))
             } else {
                 gray(level)
@@ -343,22 +433,22 @@ pub fn draw(data: &mut [u8], layout: &Nv12Layout, history: &VecDeque<Entry>, cur
             cv.fill(x, y(SCORE_Y + r * SCORE), BAR, SCORE_CELL, rgb);
         }
 
-        if let Some(lock) = t.state {
+        if let Some(lock) = state {
             cv.fill(x, y(LOCK_Y), BAR, LOCK, gray(90));
             cv.text(x + 2, y(LOCK_Y + 3), &lock.to_string(), 1);
         }
-        if changed {
+        if lock_break {
             cv.fill(x, y(LOCK_Y), 2, LOCK, RED);
         }
-        if t.scene_change {
-            let rgb = if t.scene_change_clustered {
+        if scene_change {
+            let rgb = if scene_change_clustered {
                 MAGENTA_DIM
             } else {
                 MAGENTA
             };
             cv.fill(x, y(MARK_Y), BAR, ROW / 2, rgb);
         }
-        if t.two_two {
+        if two_two {
             cv.fill(x, y(MARK_Y + ROW / 2), BAR, ROW / 2, CYAN);
         }
         let zone = |excluded: bool, evidence: bool| match (excluded, evidence) {
@@ -366,20 +456,29 @@ pub fn draw(data: &mut [u8], layout: &Nv12Layout, history: &VecDeque<Entry>, cur
             (true, false) => LIME_DIM,
             (true, true) => LIME,
         };
-        let telop = zone(t.telop_excluded, t.telop_evidence);
-        let logo = zone(t.logo_excluded, t.logo_evidence);
-        cv.fill(x, y(ZONE_Y), BAR, ROW / 2, telop);
-        cv.fill(x, y(ZONE_Y + ROW / 2), BAR, ROW / 2, logo);
-        let weave = match (t.decision.weave, t.weave_by_lock) {
+        cv.fill(
+            x,
+            y(ZONE_Y),
+            BAR,
+            ROW / 2,
+            zone(telop_excluded, telop_evidence),
+        );
+        cv.fill(
+            x,
+            y(ZONE_Y + ROW / 2),
+            BAR,
+            ROW / 2,
+            zone(logo_excluded, logo_evidence),
+        );
+        let weave = match (weave, weave_by_lock) {
             (Weave::Current, false) => AMBER,
             (Weave::Current, true) => AMBER_DIM,
             (Weave::Previous, false) => BLUE,
             (Weave::Previous, true) => BLUE_DIM,
         };
         cv.fill(x, y(WEAVE_Y), BAR, ROW, weave);
-        let drop = if t.decision.drop { RED } else { OFF };
-        cv.fill(x, y(DROP_Y), BAR, ROW, drop);
-        if let Some(out) = entry.output_comb {
+        cv.fill(x, y(DROP_Y), BAR, ROW, if drop { RED } else { OFF });
+        if let Some(out) = output_comb {
             let rgb = if out > COMB_THRESHOLD { RED } else { gray(160) };
             cv.bar(x, y(OUT_Y), out, rgb);
         }
@@ -399,7 +498,6 @@ const GLYPH_HEIGHT_PX: usize = crate::font::GLYPH_HEIGHT;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::decision::Decision;
 
     fn entry(index: usize) -> Entry {
         Entry {
@@ -432,6 +530,7 @@ mod tests {
                     drop: index % 5 == 2,
                     phase: Some((index % 5) as u8),
                 },
+                ..FrameTrace::default()
             },
             time: Some(index as i64 * 333_667),
             output_comb: Some(0.7),

@@ -1,15 +1,15 @@
 use std::collections::VecDeque;
 
-use crate::decision::{Decision, Weave};
+use crate::decision::{CADENCE_PERIOD, Decision, Weave};
 use crate::features::{CombScore, DetectionFeatures, FrameFeatures, LOGO, TELOP, ZonedFeatures};
 
 pub const LOOKAHEAD: usize = 31;
 pub const COMB_CORING: u8 = 4;
 
-const PERIOD: usize = 5;
-const DROP_POSITION: u8 = 2;
+pub const PERIOD: usize = CADENCE_PERIOD as usize;
+pub const DROP_POSITION: u8 = 2;
 
-const COMB_THRESHOLD: f64 = 0.6;
+pub const COMB_THRESHOLD: f64 = 0.6;
 const FLOOR_RATIO: f64 = 2.0;
 const FLOOR_FRAMES: usize = 20;
 const FLOOR_MIN_FRAMES: usize = 5;
@@ -25,7 +25,7 @@ const SC_CLUSTER_FRAMES: usize = 45;
 
 const HIT_SCORE: f64 = 1.0;
 const MISS_SCORE: f64 = 2.0;
-const SCORE_CAP: f64 = 16.0;
+pub const SCORE_CAP: f64 = 16.0;
 const LOCK_MARGIN: f64 = 4.0;
 
 pub const ZONE_HOLD_FRAMES: usize = 15;
@@ -39,7 +39,7 @@ pub enum Comb {
     Previous,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct FrameTrace {
     pub index: usize,
     pub comb_c: f64,
@@ -53,6 +53,7 @@ pub struct FrameTrace {
     pub scene_change_clustered: bool,
     pub scores: [f64; PERIOD],
     pub state: Option<usize>,
+    pub expected: Option<Comb>,
     pub fits: Option<bool>,
     pub kind: Option<Comb>,
     pub lock_break: bool,
@@ -67,46 +68,18 @@ pub struct FrameTrace {
     pub decision: Decision,
 }
 
-#[derive(Clone, Copy)]
-struct Observed {
-    comb_c: f64,
-    comb_p: Option<f64>,
-    mean_c: f64,
-    mean_p: Option<f64>,
-    sad: Option<f64>,
-    threshold: Option<f64>,
-    event: Option<Comb>,
-    scene_change: bool,
-    clustered: bool,
-    scores: [f64; PERIOD],
-    state: Option<usize>,
-    fits: Option<bool>,
-    kind: Option<Comb>,
-    lock_break: bool,
-    lock_breaks: usize,
-    excluded: [bool; 2],
-    hit: [bool; 2],
-}
-
 struct Pending {
-    index: usize,
     weave: Option<Weave>,
-    observed: Observed,
+    trace: FrameTrace,
     lock: Option<Option<usize>>,
-    two_two: bool,
 }
 
-fn candidates(event: Comb, index: usize) -> [usize; 2] {
-    let offsets = match event {
-        Comb::Current => [3, 4],
-        Comb::Previous => [1, 2],
-    };
-    offsets.map(|o| (index + PERIOD - o) % PERIOD)
-}
-
-pub fn expected_comb(lock: usize, index: usize) -> (bool, bool) {
-    let position = (index + PERIOD - 1 - lock) % PERIOD;
-    (matches!(position, 2 | 3), matches!(position, 0 | 1))
+pub fn expected_comb(lock: usize, index: usize) -> Option<Comb> {
+    match (index + PERIOD - 1 - lock) % PERIOD {
+        2 | 3 => Some(Comb::Current),
+        0 | 1 => Some(Comb::Previous),
+        _ => None,
+    }
 }
 
 #[derive(Default)]
@@ -197,10 +170,6 @@ impl Detector {
         Self::default()
     }
 
-    pub fn push(&mut self, features: impl Into<ZonedFeatures>) -> Option<Decision> {
-        self.push_traced(features).map(|(decision, _)| decision)
-    }
-
     pub fn push_traced(
         &mut self,
         features: impl Into<ZonedFeatures>,
@@ -231,36 +200,40 @@ impl Detector {
         let event = event.filter(|_| !scene_change);
         let lock_break = self.update_lock(index, event);
 
-        self.pending.push_back(Pending {
+        let trace = FrameTrace {
             index,
+            comb_c: features.comb_c.max_block,
+            comb_p: features.comb_p.map(|p| p.max_block),
+            mean_c: features.comb_c.mean,
+            mean_p: features.comb_p.map(|p| p.mean),
+            sad: features.sad_frame,
+            threshold,
+            event,
+            scene_change,
+            scene_change_clustered: clustered,
+            scores: self.scores,
+            state: self.lock,
+            expected: self.lock.and_then(|lock| expected_comb(lock, index)),
+            fits: event
+                .zip(self.lock)
+                .map(|(e, lock)| expected_comb(lock, index) == Some(e)),
+            kind: None,
+            lock_break,
+            lock_breaks: self.lock_breaks,
+            telop_excluded: excluded[0],
+            telop_evidence: hit[0],
+            logo_excluded: excluded[1],
+            logo_evidence: hit[1],
+            ..FrameTrace::default()
+        };
+        self.pending.push_back(Pending {
             weave: evidence(features),
-            observed: Observed {
-                comb_c: features.comb_c.max_block,
-                comb_p: features.comb_p.map(|p| p.max_block),
-                mean_c: features.comb_c.mean,
-                mean_p: features.comb_p.map(|p| p.mean),
-                sad: features.sad_frame,
-                threshold,
-                event,
-                scene_change,
-                clustered,
-                scores: self.scores,
-                state: self.lock,
-                fits: event
-                    .zip(self.lock)
-                    .map(|(e, lock)| candidates(e, index).contains(&lock)),
-                kind: None,
-                lock_break,
-                lock_breaks: self.lock_breaks,
-                excluded,
-                hit,
-            },
+            trace,
             lock: None,
-            two_two: false,
         });
         let kind = self.update_two_two(index, features, scene_change);
         if let Some(frame) = self.pending.back_mut() {
-            frame.observed.kind = kind;
+            frame.trace.kind = kind;
         }
 
         if self.pending.len() > LOOKAHEAD {
@@ -268,13 +241,6 @@ impl Detector {
         } else {
             None
         }
-    }
-
-    pub fn flush(self) -> Vec<Decision> {
-        self.flush_traced()
-            .into_iter()
-            .map(|(decision, _)| decision)
-            .collect()
     }
 
     pub fn flush_traced(mut self) -> Vec<(Decision, FrameTrace)> {
@@ -341,9 +307,8 @@ impl Detector {
     fn update_lock(&mut self, index: usize, event: Option<Comb>) -> bool {
         let previous = self.lock;
         if let Some(event) = event {
-            let hits = candidates(event, index);
             for (r, score) in self.scores.iter_mut().enumerate() {
-                *score = if hits.contains(&r) {
+                *score = if expected_comb(r, index) == Some(event) {
                     SCORE_CAP.min(*score + HIT_SCORE)
                 } else {
                     (*score - MISS_SCORE).max(0.0)
@@ -395,10 +360,10 @@ impl Detector {
         }
         if self.two_two {
             for frame in self.pending.iter_mut().rev() {
-                if frame.index < self.run_start {
+                if frame.trace.index < self.run_start {
                     break;
                 }
-                frame.two_two = true;
+                frame.trace.two_two = true;
             }
         }
         kind
@@ -413,10 +378,10 @@ impl Detector {
 
     fn finalize_before_run(&mut self) {
         let start = self.run_start;
-        let Some(boundary) = self.pending.iter().position(|f| f.index + 1 == start) else {
+        let Some(boundary) = self.pending.iter().position(|f| f.trace.index + 1 == start) else {
             return;
         };
-        let lock = self.pending[boundary].observed.state;
+        let lock = self.pending[boundary].trace.state;
         for frame in self.pending.iter_mut().take(boundary + 1) {
             frame.lock.get_or_insert(lock);
         }
@@ -424,56 +389,44 @@ impl Detector {
 
     fn pop(&mut self) -> Option<(Decision, FrameTrace)> {
         let frame = self.pending.pop_front()?;
+        let mut trace = frame.trace;
         let lock = frame.lock.unwrap_or(self.lock);
         let phase = lock
-            .filter(|_| !frame.two_two)
-            .map(|r| ((frame.index + PERIOD - 1 - r) % PERIOD) as u8);
+            .filter(|_| !trace.two_two)
+            .map(|r| ((trace.index + PERIOD - 1 - r) % PERIOD) as u8);
         let drop = phase == Some(DROP_POSITION)
             && self
                 .last_drop
-                .is_none_or(|last| frame.index - last >= MIN_DROP_GAP);
+                .is_none_or(|last| trace.index - last >= MIN_DROP_GAP);
         if drop {
-            self.last_drop = Some(frame.index);
+            self.last_drop = Some(trace.index);
         }
         let decision = Decision {
             weave: frame.weave.unwrap_or_else(|| predicted_weave(phase)),
             drop,
             phase,
         };
-        let o = frame.observed;
-        let trace = FrameTrace {
-            index: frame.index,
-            comb_c: o.comb_c,
-            comb_p: o.comb_p,
-            mean_c: o.mean_c,
-            mean_p: o.mean_p,
-            sad: o.sad,
-            threshold: o.threshold,
-            event: o.event,
-            scene_change: o.scene_change,
-            scene_change_clustered: o.clustered,
-            scores: o.scores,
-            state: o.state,
-            fits: o.fits,
-            kind: o.kind,
-            lock_break: o.lock_break,
-            lock_breaks: o.lock_breaks,
-            telop_excluded: o.excluded[0],
-            telop_evidence: o.hit[0],
-            logo_excluded: o.excluded[1],
-            logo_evidence: o.hit[1],
-            two_two: frame.two_two,
-            used: lock,
-            weave_by_lock: frame.weave.is_none(),
-            decision,
-        };
+        trace.used = lock;
+        trace.weave_by_lock = frame.weave.is_none();
+        trace.decision = decision;
         Some((decision, trace))
     }
 }
 
-pub fn detect(features: &[FrameFeatures]) -> Vec<Decision> {
+pub fn trace<F: Into<ZonedFeatures>>(features: impl IntoIterator<Item = F>) -> Vec<FrameTrace> {
     let mut detector = Detector::new();
-    let mut decisions: Vec<Decision> = features.iter().filter_map(|f| detector.push(f)).collect();
-    decisions.extend(detector.flush());
-    decisions
+    let mut traces: Vec<FrameTrace> = features
+        .into_iter()
+        .filter_map(|f| detector.push_traced(f))
+        .map(|(_, trace)| trace)
+        .collect();
+    traces.extend(detector.flush_traced().into_iter().map(|(_, trace)| trace));
+    traces
+}
+
+pub fn detect(features: &[FrameFeatures]) -> Vec<Decision> {
+    trace(features)
+        .into_iter()
+        .map(|trace| trace.decision)
+        .collect()
 }
