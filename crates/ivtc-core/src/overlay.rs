@@ -177,7 +177,7 @@ pub fn log_line(entry: &Entry) -> String {
     let t = &entry.trace;
     let scores: Vec<String> = t.scores.iter().map(|s| format!("{s:.1}")).collect();
     format!(
-        "ivtc #{} t={} c={} p={} mc={} mp={} sad={} thr={} ev={} sc={} scc={} state={} used={} pos={} fit={} kind={} cb={} tt={} w={} wl={} drop={} out={} s={}",
+        "ivtc #{} t={} c={} p={} mc={} mp={} sad={} thr={} ev={} sc={} scc={} state={} used={} pos={} fit={} kind={} cb={} tl={} lg={} tt={} w={} wl={} drop={} out={} s={}",
         t.index,
         number(seconds(entry), 3),
         number(Some(t.comb_c), 3),
@@ -195,6 +195,8 @@ pub fn log_line(entry: &Entry) -> String {
         t.fits.map_or("-", |f| if f { "1" } else { "0" }),
         side(t.kind),
         t.lock_breaks,
+        u8::from(t.telop_excluded),
+        u8::from(t.logo_excluded),
         u8::from(t.two_two),
         weave_letter(t.decision.weave),
         u8::from(t.weave_by_lock),
@@ -219,6 +221,8 @@ fn header(entry: &Entry) -> [String; 2] {
         (t.decision.drop, " DROP"),
         (t.scene_change, " SC"),
         (t.scene_change_clustered, " CL"),
+        (t.telop_excluded, " TLP"),
+        (t.logo_excluded, " LOGO"),
         (t.two_two, " 2:2"),
     ] {
         if on {
@@ -403,6 +407,8 @@ mod tests {
                 kind: Some(Comb::Current),
                 lock_break: index.is_multiple_of(13),
                 lock_breaks: index / 13,
+                telop_excluded: index.is_multiple_of(7),
+                logo_excluded: false,
                 two_two: index.is_multiple_of(11),
                 used: Some(2),
                 weave_by_lock: true,

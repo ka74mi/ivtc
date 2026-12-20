@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use crate::compose::compose;
 use crate::decision::Decision;
 use crate::detector::{COMB_CORING, Detector, FrameTrace};
-use crate::features::{FeatureError, FieldOrder, analyze_detection, comb_current};
+use crate::features::{FeatureError, FieldOrder, Zones, analyze_detection, comb_current};
 use crate::nv12::Nv12Layout;
 use crate::overlay::{Entry, draw, log_line, remember};
 use crate::passthrough::SampleMeta;
@@ -23,6 +23,7 @@ struct Held {
 pub struct Ivtc {
     layout: Nv12Layout,
     order: FieldOrder,
+    zones: Zones,
     detector: Detector,
     waiting: VecDeque<(Vec<u8>, SampleMeta)>,
     previous: Option<Vec<u8>>,
@@ -37,6 +38,7 @@ impl Ivtc {
         Self {
             layout,
             order,
+            zones: Zones::for_layout(&layout),
             detector: Detector::new(),
             waiting: VecDeque::new(),
             previous: None,
@@ -45,6 +47,11 @@ impl Ivtc {
             history: VecDeque::new(),
             log: Vec::new(),
         }
+    }
+
+    pub fn with_zones(mut self, zones: Zones) -> Self {
+        self.zones = zones;
+        self
     }
 
     pub fn with_overlay(mut self, overlay: bool) -> Self {
@@ -59,7 +66,14 @@ impl Ivtc {
             Vec::new()
         };
         let last = self.waiting.back().map(|(data, _)| data.as_slice());
-        let features = analyze_detection(&self.layout, self.order, COMB_CORING, last, &data)?;
+        let features = analyze_detection(
+            &self.layout,
+            self.order,
+            COMB_CORING,
+            &self.zones,
+            last,
+            &data,
+        )?;
         self.waiting.push_back((data, meta));
         if let Some(decided) = self.detector.push_traced(features) {
             self.emit(decided, &mut out);

@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
 use crate::decision::{Decision, Weave};
-use crate::features::{CombScore, DetectionFeatures, FrameFeatures};
+use crate::features::{CombScore, DetectionFeatures, FrameFeatures, LOGO, TELOP, ZonedFeatures};
 
 pub const LOOKAHEAD: usize = 31;
 pub const COMB_CORING: u8 = 4;
@@ -27,6 +27,8 @@ const HIT_SCORE: f64 = 1.0;
 const MISS_SCORE: f64 = 2.0;
 const SCORE_CAP: f64 = 16.0;
 const LOCK_MARGIN: f64 = 4.0;
+
+pub const ZONE_HOLD_FRAMES: usize = 15;
 
 const TWO_TWO_COUNT: usize = 8;
 const MIN_DROP_GAP: usize = 4;
@@ -55,6 +57,8 @@ pub struct FrameTrace {
     pub kind: Option<Comb>,
     pub lock_break: bool,
     pub lock_breaks: usize,
+    pub telop_excluded: bool,
+    pub logo_excluded: bool,
     pub two_two: bool,
     pub used: Option<usize>,
     pub weave_by_lock: bool,
@@ -78,6 +82,7 @@ struct Observed {
     kind: Option<Comb>,
     lock_break: bool,
     lock_breaks: usize,
+    excluded: [bool; 2],
 }
 
 struct Pending {
@@ -116,6 +121,7 @@ pub struct Detector {
     last_drop: Option<usize>,
     lock_breaks: usize,
     last_scene_change: Option<usize>,
+    zone_until: [Option<usize>; 2],
 }
 
 fn difference(c: f64, p: f64) -> f64 {
@@ -188,20 +194,22 @@ impl Detector {
         Self::default()
     }
 
-    pub fn push(&mut self, features: impl Into<DetectionFeatures>) -> Option<Decision> {
+    pub fn push(&mut self, features: impl Into<ZonedFeatures>) -> Option<Decision> {
         self.push_traced(features).map(|(decision, _)| decision)
     }
 
     pub fn push_traced(
         &mut self,
-        features: impl Into<DetectionFeatures>,
+        features: impl Into<ZonedFeatures>,
     ) -> Option<(Decision, FrameTrace)> {
-        let features = features.into();
-        let features = &features;
+        let zoned: ZonedFeatures = features.into();
         let index = self.next_index;
         self.next_index += 1;
 
-        let scene_change = self.scene_change(features.sad_frame);
+        let scene_change = self.scene_change(zoned.sad_frame);
+        let excluded = self.update_zones(index, &zoned, scene_change);
+        let features = zoned.combine(excluded[0], excluded[1]);
+        let features = &features;
         let mut clustered = false;
         if scene_change {
             self.finalize_pending();
@@ -241,6 +249,7 @@ impl Detector {
                 kind: None,
                 lock_break,
                 lock_breaks: self.lock_breaks,
+                excluded,
             },
             lock: None,
             two_two: false,
@@ -272,6 +281,25 @@ impl Detector {
         let base = median(self.sads.iter().flatten().copied()).unwrap_or(0.0);
         push_bounded(&mut self.sads, sad, SC_BASE_FRAMES);
         sad.is_some_and(|s| s >= SC_MIN_SAD && s >= SC_RATIO * (base + 1.0))
+    }
+
+    fn update_zones(&mut self, index: usize, f: &ZonedFeatures, scene_change: bool) -> [bool; 2] {
+        let active = |until: &[Option<usize>; 2]| until.map(|u| u.is_some_and(|u| u >= index));
+        let before = active(&self.zone_until);
+        if let Some(p) = f.comb_p.filter(|_| !scene_change) {
+            for (until, zone) in self.zone_until.iter_mut().zip([TELOP, LOGO]) {
+                if f.comb_c.max_block(zone) >= COMB_THRESHOLD && p.max_block(zone) >= COMB_THRESHOLD
+                {
+                    *until = Some(index + ZONE_HOLD_FRAMES);
+                }
+            }
+        }
+        let now = active(&self.zone_until);
+        if now.iter().zip(before).any(|(&now, before)| now && !before) {
+            self.floor_c.clear();
+            self.floor_p.clear();
+        }
+        now
     }
 
     fn comb_event(&mut self, f: &DetectionFeatures) -> (Option<f64>, Option<Comb>) {
@@ -417,6 +445,8 @@ impl Detector {
             kind: o.kind,
             lock_break: o.lock_break,
             lock_breaks: o.lock_breaks,
+            telop_excluded: o.excluded[0],
+            logo_excluded: o.excluded[1],
             two_two: frame.two_two,
             used: lock,
             weave_by_lock: frame.weave.is_none(),
