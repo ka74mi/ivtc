@@ -268,3 +268,43 @@ pub fn generate(
         .collect();
     Ok(frames)
 }
+
+const STRIPE_PERIOD: usize = 24;
+const STRIPE_BRIGHT: usize = 12;
+
+fn field_shift(field: usize) -> usize {
+    field * 7 + field * field * 13 % 9
+}
+
+pub fn overlay_scroll(
+    layout: &Nv12Layout,
+    order: FieldOrder,
+    data: &mut [u8],
+    rect: (usize, usize, usize, usize),
+    shifts: (usize, usize),
+) {
+    let stride = layout.stride as usize;
+    let first = first_parity(order);
+    let (x0, y0, width, height) = rect;
+    for y in y0..(y0 + height).min(layout.height as usize) {
+        let shift = if y % 2 == first { shifts.0 } else { shifts.1 };
+        for x in x0..(x0 + width).min(layout.width as usize) {
+            data[y * stride + x] = if (x + shift) % STRIPE_PERIOD < STRIPE_BRIGHT {
+                BRIGHT
+            } else {
+                DARK
+            };
+        }
+    }
+}
+
+pub fn overlay_30i(
+    layout: &Nv12Layout,
+    order: FieldOrder,
+    data: &mut [u8],
+    rect: (usize, usize, usize, usize),
+    frame: usize,
+) {
+    let shifts = (field_shift(2 * frame), field_shift(2 * frame + 1));
+    overlay_scroll(layout, order, data, rect, shifts);
+}
