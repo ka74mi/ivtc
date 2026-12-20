@@ -48,6 +48,7 @@ pub struct FrameTrace {
     pub threshold: Option<f64>,
     pub event: Option<Comb>,
     pub scene_change: bool,
+    pub scene_change_clustered: bool,
     pub scores: [f64; PERIOD],
     pub state: Option<usize>,
     pub fits: Option<bool>,
@@ -70,6 +71,7 @@ struct Observed {
     threshold: Option<f64>,
     event: Option<Comb>,
     scene_change: bool,
+    clustered: bool,
     scores: [f64; PERIOD],
     state: Option<usize>,
     fits: Option<bool>,
@@ -200,9 +202,10 @@ impl Detector {
         self.next_index += 1;
 
         let scene_change = self.scene_change(features.sad_frame);
+        let mut clustered = false;
         if scene_change {
             self.finalize_pending();
-            let clustered = self
+            clustered = self
                 .last_scene_change
                 .is_some_and(|last| index - last <= SC_CLUSTER_FRAMES);
             self.last_scene_change = Some(index);
@@ -229,6 +232,7 @@ impl Detector {
                 threshold,
                 event,
                 scene_change,
+                clustered,
                 scores: self.scores,
                 state: self.lock,
                 fits: event
@@ -406,6 +410,7 @@ impl Detector {
             threshold: o.threshold,
             event: o.event,
             scene_change: o.scene_change,
+            scene_change_clustered: o.clustered,
             scores: o.scores,
             state: o.state,
             fits: o.fits,
