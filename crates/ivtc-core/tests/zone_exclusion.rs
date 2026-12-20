@@ -56,6 +56,15 @@ fn both_candidates_high_in_a_zone_exclude_it_from_the_same_frame() {
 }
 
 #[test]
+fn only_the_frames_with_evidence_are_marked_as_evidence() {
+    let both = frame(comb(0.0, 1.0, 0.0), comb(0.0, 1.0, 0.0), QUIET_SAD);
+    let traces = run(sequence(5, both, 20));
+    assert_eq!(traces.iter().filter(|t| t.telop_evidence).count(), 1);
+    assert!(traces[5].telop_evidence);
+    assert!(traces[6].telop_excluded && !traces[6].telop_evidence);
+}
+
+#[test]
 fn the_exclusion_lasts_the_hold_after_the_last_evidence() {
     let both = frame(comb(0.0, 0.0, 1.0), comb(0.0, 0.0, 1.0), QUIET_SAD);
     let traces = run(sequence(5, both, 40));
