@@ -123,6 +123,7 @@ impl Ivtc {
                     &picture,
                     &self.zones,
                     trace.telop_excluded,
+                    trace.logo_excluded,
                 )
                 .ok()
                 .map(|c| c.max_block);

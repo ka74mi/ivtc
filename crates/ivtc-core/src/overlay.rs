@@ -199,7 +199,7 @@ pub fn log_line(entry: &Entry) -> String {
         side(t.kind),
         t.lock_breaks,
         u8::from(t.telop_excluded) + u8::from(t.telop_evidence),
-        u8::from(t.logo_excluded),
+        u8::from(t.logo_excluded) + u8::from(t.logo_evidence),
         u8::from(t.two_two),
         weave_letter(t.decision.weave),
         u8::from(t.weave_by_lock),
@@ -285,7 +285,7 @@ pub fn draw(data: &mut [u8], layout: &Nv12Layout, history: &VecDeque<Entry>, cur
     }
     label(&mut cv, LOCK_Y, LOCK, 2, "LOCK");
     label(&mut cv, MARK_Y, ROW, 2, "SC/2:2");
-    label(&mut cv, ZONE_Y, ROW, 2, "TLP");
+    label(&mut cv, ZONE_Y, ROW, 2, "TLP/LG");
     label(&mut cv, WEAVE_Y, ROW, 2, "WEAVE");
     label(&mut cv, DROP_Y, ROW, 2, "DROP");
     label(&mut cv, OUT_Y, COMB, 2, "OUT");
@@ -361,12 +361,15 @@ pub fn draw(data: &mut [u8], layout: &Nv12Layout, history: &VecDeque<Entry>, cur
         if t.two_two {
             cv.fill(x, y(MARK_Y + ROW / 2), BAR, ROW / 2, CYAN);
         }
-        let zone = match (t.telop_excluded, t.telop_evidence) {
+        let zone = |excluded: bool, evidence: bool| match (excluded, evidence) {
             (false, _) => OFF,
             (true, false) => LIME_DIM,
             (true, true) => LIME,
         };
-        cv.fill(x, y(ZONE_Y), BAR, ROW, zone);
+        let telop = zone(t.telop_excluded, t.telop_evidence);
+        let logo = zone(t.logo_excluded, t.logo_evidence);
+        cv.fill(x, y(ZONE_Y), BAR, ROW / 2, telop);
+        cv.fill(x, y(ZONE_Y + ROW / 2), BAR, ROW / 2, logo);
         let weave = match (t.decision.weave, t.weave_by_lock) {
             (Weave::Current, false) => AMBER,
             (Weave::Current, true) => AMBER_DIM,
@@ -419,7 +422,8 @@ mod tests {
                 lock_breaks: index / 13,
                 telop_excluded: index.is_multiple_of(7),
                 telop_evidence: index.is_multiple_of(14),
-                logo_excluded: false,
+                logo_excluded: index.is_multiple_of(5),
+                logo_evidence: index.is_multiple_of(10),
                 two_two: index.is_multiple_of(11),
                 used: Some(2),
                 weave_by_lock: true,
@@ -474,18 +478,23 @@ mod tests {
     }
 
     #[test]
-    fn the_telop_row_marks_excluded_frames_and_dims_the_hold() {
+    fn the_zone_row_marks_excluded_frames_and_dims_the_hold() {
         let layout = Nv12Layout::packed(1280, 720).unwrap();
         let (px, py, _, _) = panel_rect(&layout).unwrap();
         let mut drawn = vec![0u8; layout.frame_size()];
         draw(&mut drawn, &layout, &history(100), 99);
         let first = 99 - (COLUMNS - 1);
-        let luma = |index: usize| {
+        let luma = |index: usize, offset: usize| {
             let x = px + PAD + LABEL + (index - first) * CELL + 1;
-            drawn[(py + ZONE_Y + ROW / 2) * layout.stride as usize + x]
+            drawn[(py + ZONE_Y + offset) * layout.stride as usize + x]
         };
-        let (evidence, hold, none) = (luma(42), luma(49), luma(43));
-        assert!(evidence > hold && hold > none, "{evidence} {hold} {none}");
+        let top = ROW / 4;
+        let bottom = ROW * 3 / 4;
+        let telop = [luma(42, top), luma(49, top), luma(43, top)];
+        let logo = [luma(40, bottom), luma(45, bottom), luma(41, bottom)];
+        for [evidence, hold, none] in [telop, logo] {
+            assert!(evidence > hold && hold > none, "{evidence} {hold} {none}");
+        }
     }
 
     #[test]

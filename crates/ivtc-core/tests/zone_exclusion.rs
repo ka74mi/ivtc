@@ -109,3 +109,16 @@ fn the_rest_of_the_picture_is_still_judged_while_a_zone_is_excluded() {
     assert!(traces[5].comb_c > 1.3);
     assert_eq!(traces[5].comb_p, Some(0.0));
 }
+
+#[test]
+fn the_logo_zone_reports_its_own_evidence() {
+    let both = frame(comb(0.0, 0.0, 1.0), comb(0.0, 0.0, 1.0), QUIET_SAD);
+    let traces = run(sequence(5, both, 20));
+    assert!(traces[5].logo_evidence && traces[5].logo_excluded);
+    assert!(traces[6].logo_excluded && !traces[6].logo_evidence);
+    assert!(
+        traces
+            .iter()
+            .all(|t| !t.telop_evidence && !t.telop_excluded)
+    );
+}
