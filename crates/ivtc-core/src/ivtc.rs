@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use crate::compose::compose;
 use crate::decision::Decision;
 use crate::detector::{COMB_CORING, Detector, FrameTrace};
-use crate::features::{FeatureError, FieldOrder, Zones, analyze_detection, comb_current};
+use crate::features::{FeatureError, FieldOrder, Zones, analyze_detection, comb_current_zoned};
 use crate::nv12::Nv12Layout;
 use crate::overlay::{Entry, draw, log_line, remember};
 use crate::passthrough::SampleMeta;
@@ -117,9 +117,16 @@ impl Ivtc {
                 &data,
             );
             if self.overlay {
-                output_comb = comb_current(&self.layout, COMB_CORING, &picture)
-                    .ok()
-                    .map(|c| c.max_block);
+                output_comb = comb_current_zoned(
+                    &self.layout,
+                    COMB_CORING,
+                    &picture,
+                    &self.zones,
+                    trace.telop_excluded,
+                    trace.logo_excluded,
+                )
+                .ok()
+                .map(|c| c.max_block);
             }
             let held = Held {
                 data: picture,

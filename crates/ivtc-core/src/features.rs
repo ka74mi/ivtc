@@ -370,6 +370,19 @@ pub fn comb_current(
     Ok(comb_score(cur, cur, i32::from(coring)))
 }
 
+pub fn comb_current_zoned(
+    layout: &Nv12Layout,
+    coring: u8,
+    cur: &[u8],
+    zones: &Zones,
+    telop_excluded: bool,
+    logo_excluded: bool,
+) -> Result<CombScore, FeatureError> {
+    check_sizes(layout, cur, None, None)?;
+    let cur = Luma::new(cur, layout);
+    Ok(comb_zones(cur, cur, i32::from(coring), zones).combine(telop_excluded, logo_excluded))
+}
+
 pub fn analyze_detection(
     layout: &Nv12Layout,
     order: FieldOrder,

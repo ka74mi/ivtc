@@ -189,6 +189,121 @@ fn the_ivtc_wrapper_reports_the_exclusion_in_its_log() {
     }
     ivtc.finish();
     let log = ivtc.take_log();
-    assert!(log[10].contains(" tl=0 lg=0 "), "{}", log[10]);
-    assert!(log[100].contains(" tl=1 lg=0 "), "{}", log[100]);
+    let level = |index: usize| -> u8 {
+        let rest = log[index].split(" tl=").nth(1).unwrap();
+        rest[..1].parse().unwrap()
+    };
+    assert_eq!(level(10), 0);
+    assert!((62..160).all(|index| level(index) >= 1));
+    assert!((62..160).filter(|&index| level(index) == 2).count() > 20);
+    assert_eq!(level(165), 1);
+    assert_eq!(level(190), 0);
+}
+
+fn output_combs(zones: Zones, telop: Range<usize>, logo: Range<usize>) -> Vec<(usize, f64)> {
+    let layout = layout();
+    let mut ivtc = Ivtc::new(layout, ORDER)
+        .with_zones(zones)
+        .with_overlay(true);
+    for (index, frame) in generate(&layout, ORDER, &segment(pan()))
+        .unwrap()
+        .into_iter()
+        .enumerate()
+    {
+        let mut data = frame.data;
+        if telop.contains(&index) {
+            overlay_30i(&layout, ORDER, &mut data, TELOP, index);
+        }
+        if logo.contains(&index) {
+            overlay_30i(&layout, ORDER, &mut data, LOGO, index);
+        }
+        let meta = SampleMeta {
+            time: Some(index as i64 * 333_667),
+            length: Some(333_667),
+            discontinuity: false,
+        };
+        ivtc.push(data, meta).unwrap();
+    }
+    ivtc.finish();
+    ivtc.take_log()
+        .iter()
+        .enumerate()
+        .filter_map(|(index, line)| {
+            let value = line.split(" out=").nth(1)?.split(' ').next()?;
+            Some((index, value.parse().ok()?))
+        })
+        .collect()
+}
+
+#[test]
+fn the_output_comb_leaves_out_the_excluded_telop() {
+    let values = output_combs(zones(), 60..160, 0..0);
+    let inside: Vec<f64> = values
+        .iter()
+        .filter(|(index, _)| (70..150).contains(index))
+        .map(|&(_, value)| value)
+        .collect();
+    assert!(!inside.is_empty());
+    assert!(inside.iter().all(|&value| value < 0.6), "{inside:?}");
+}
+
+#[test]
+fn the_output_comb_shows_the_telop_when_nothing_is_excluded() {
+    let values = output_combs(Zones::none(), 60..160, 0..0);
+    assert!(
+        values
+            .iter()
+            .any(|&(index, value)| (70..150).contains(&index) && value > 0.6)
+    );
+}
+
+#[test]
+fn the_output_comb_leaves_out_the_excluded_logo() {
+    let values = output_combs(zones(), 0..0, 60..120);
+    let inside: Vec<f64> = values
+        .iter()
+        .filter(|(index, _)| (70..110).contains(index))
+        .map(|&(_, value)| value)
+        .collect();
+    assert!(!inside.is_empty());
+    assert!(inside.iter().all(|&value| value < 0.6), "{inside:?}");
+    let bare = output_combs(Zones::none(), 0..0, 60..120);
+    assert!(
+        bare.iter()
+            .any(|&(index, value)| (70..110).contains(&index) && value > 0.6)
+    );
+}
+
+#[test]
+fn the_log_reports_the_logo_exclusion_separately() {
+    let layout = layout();
+    let mut ivtc = Ivtc::new(layout, ORDER)
+        .with_zones(zones())
+        .with_overlay(true);
+    for (index, frame) in generate(&layout, ORDER, &segment(pan()))
+        .unwrap()
+        .into_iter()
+        .enumerate()
+    {
+        let mut data = frame.data;
+        if (60..120).contains(&index) {
+            overlay_30i(&layout, ORDER, &mut data, LOGO, index);
+        }
+        let meta = SampleMeta {
+            time: Some(index as i64 * 333_667),
+            length: Some(333_667),
+            discontinuity: false,
+        };
+        ivtc.push(data, meta).unwrap();
+    }
+    ivtc.finish();
+    let log = ivtc.take_log();
+    let level = |index: usize, key: &str| -> u8 {
+        let rest = log[index].split(key).nth(1).unwrap();
+        rest[..1].parse().unwrap()
+    };
+    assert_eq!(level(10, " lg="), 0);
+    assert!((62..120).all(|index| level(index, " lg=") >= 1));
+    assert!((62..120).filter(|&index| level(index, " lg=") == 2).count() > 10);
+    assert!((0..log.len()).all(|index| level(index, " tl=") == 0));
 }

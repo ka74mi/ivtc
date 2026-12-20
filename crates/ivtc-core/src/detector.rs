@@ -58,7 +58,9 @@ pub struct FrameTrace {
     pub lock_break: bool,
     pub lock_breaks: usize,
     pub telop_excluded: bool,
+    pub telop_evidence: bool,
     pub logo_excluded: bool,
+    pub logo_evidence: bool,
     pub two_two: bool,
     pub used: Option<usize>,
     pub weave_by_lock: bool,
@@ -83,6 +85,7 @@ struct Observed {
     lock_break: bool,
     lock_breaks: usize,
     excluded: [bool; 2],
+    hit: [bool; 2],
 }
 
 struct Pending {
@@ -207,7 +210,7 @@ impl Detector {
         self.next_index += 1;
 
         let scene_change = self.scene_change(zoned.sad_frame);
-        let excluded = self.update_zones(index, &zoned, scene_change);
+        let (excluded, hit) = self.update_zones(index, &zoned, scene_change);
         let features = zoned.combine(excluded[0], excluded[1]);
         let features = &features;
         let mut clustered = false;
@@ -250,6 +253,7 @@ impl Detector {
                 lock_break,
                 lock_breaks: self.lock_breaks,
                 excluded,
+                hit,
             },
             lock: None,
             two_two: false,
@@ -283,15 +287,24 @@ impl Detector {
         sad.is_some_and(|s| s >= SC_MIN_SAD && s >= SC_RATIO * (base + 1.0))
     }
 
-    fn update_zones(&mut self, index: usize, f: &ZonedFeatures, scene_change: bool) -> [bool; 2] {
+    fn update_zones(
+        &mut self,
+        index: usize,
+        f: &ZonedFeatures,
+        scene_change: bool,
+    ) -> ([bool; 2], [bool; 2]) {
         let active = |until: &[Option<usize>; 2]| until.map(|u| u.is_some_and(|u| u >= index));
         let before = active(&self.zone_until);
+        let mut hit = [false; 2];
         if let Some(p) = f.comb_p.filter(|_| !scene_change) {
-            for (until, zone) in self.zone_until.iter_mut().zip([TELOP, LOGO]) {
-                if f.comb_c.max_block(zone) >= COMB_THRESHOLD && p.max_block(zone) >= COMB_THRESHOLD
-                {
-                    *until = Some(index + ZONE_HOLD_FRAMES);
-                }
+            for (hit, zone) in hit.iter_mut().zip([TELOP, LOGO]) {
+                *hit = f.comb_c.max_block(zone) >= COMB_THRESHOLD
+                    && p.max_block(zone) >= COMB_THRESHOLD;
+            }
+        }
+        for (until, &hit) in self.zone_until.iter_mut().zip(&hit) {
+            if hit {
+                *until = Some(index + ZONE_HOLD_FRAMES);
             }
         }
         let now = active(&self.zone_until);
@@ -299,7 +312,7 @@ impl Detector {
             self.floor_c.clear();
             self.floor_p.clear();
         }
-        now
+        (now, hit)
     }
 
     fn comb_event(&mut self, f: &DetectionFeatures) -> (Option<f64>, Option<Comb>) {
@@ -446,7 +459,9 @@ impl Detector {
             lock_break: o.lock_break,
             lock_breaks: o.lock_breaks,
             telop_excluded: o.excluded[0],
+            telop_evidence: o.hit[0],
             logo_excluded: o.excluded[1],
+            logo_evidence: o.hit[1],
             two_two: frame.two_two,
             used: lock,
             weave_by_lock: frame.weave.is_none(),
