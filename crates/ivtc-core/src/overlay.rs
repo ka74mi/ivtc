@@ -498,6 +498,9 @@ const GLYPH_HEIGHT_PX: usize = crate::font::GLYPH_HEIGHT;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::features::FieldOrder;
+    use crate::harness::run;
+    use crate::synth::{Cadence, Motion, Segment, generate};
 
     fn entry(index: usize) -> Entry {
         Entry {
@@ -641,5 +644,89 @@ mod tests {
         let [first, second] = header(&entry(17));
         assert_eq!(first, "#17 T=0.6 LOCK=2 CB=1 POS=2 W=P DROP SC");
         assert_eq!(second, "C=1.40 P=0.20 OUT=0.70 THR=0.60 EV=C FIT=OK");
+    }
+
+    fn segment(phase: u8, start: u32, frames: usize) -> Segment {
+        Segment {
+            cadence: Cadence::ThreeTwo { phase },
+            motion: Motion::Pan { speed: 4 },
+            scene: 1,
+            start,
+            frames,
+        }
+    }
+
+    fn real_entries(layout: &Nv12Layout, segments: &[Segment]) -> Vec<Entry> {
+        let order = FieldOrder::TopFirst;
+        let frames = generate(layout, order, segments).unwrap();
+        run(layout, order, &frames, true).entries
+    }
+
+    fn assert_panel_mirrors_trace(layout: &Nv12Layout, entries: &[Entry]) {
+        let mut history = VecDeque::new();
+        for entry in entries {
+            remember(&mut history, *entry);
+        }
+        let latest = entries.last().unwrap().trace.index;
+        let first = latest.saturating_sub(COLUMNS - 1);
+        let mut data = vec![16u8; layout.frame_size()];
+        draw(&mut data, layout, &history, latest);
+
+        let (px, py, _, _) = panel_rect(layout).unwrap();
+        let stride = layout.stride as usize;
+        let probe = |index: usize, row: usize, dx: usize, dy: usize| {
+            let x = px + PAD + LABEL + (index - first) * CELL + dx;
+            let y = py + row + dy;
+            let chroma = layout.uv_offset() + y / 2 * stride + (x & !1);
+            (data[y * stride + x], data[chroma], data[chroma + 1])
+        };
+        let red = |(_, _, v): (u8, u8, u8)| v > 180;
+        let blue = |(_, u, _): (u8, u8, u8)| u > 128;
+        let white = |(luma, u, v): (u8, u8, u8)| luma > 200 && u == 128 && v == 128;
+
+        for Entry { trace: t, .. } in entries.iter().filter(|e| e.trace.index >= first) {
+            let at = format!("#{}", t.index);
+            assert_eq!(
+                red(probe(t.index, LOCK_Y, 0, 2)),
+                t.lock_break,
+                "break {at}"
+            );
+            assert_eq!(
+                red(probe(t.index, DROP_Y, 4, 8)),
+                t.decision.drop,
+                "drop {at}"
+            );
+            assert_eq!(
+                blue(probe(t.index, WEAVE_Y, 4, 8)),
+                t.decision.weave == Weave::Previous,
+                "weave {at}"
+            );
+            for (row, side) in [(COMB_Y, Comb::Current), (PREVIOUS_Y, Comb::Previous)] {
+                assert_eq!(
+                    white(probe(t.index, row, 4, 1)),
+                    t.expected == Some(side),
+                    "expected {side:?} {at}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn acquiring_the_lock_draws_no_break_line() {
+        let layout = Nv12Layout::packed(800, 360).unwrap();
+        let entries = real_entries(&layout, &[segment(0, 0, 60)]);
+        assert!(entries.iter().any(|e| e.trace.state.is_some()));
+        assert!(entries.iter().all(|e| !e.trace.lock_break));
+        assert_panel_mirrors_trace(&layout, &entries);
+    }
+
+    #[test]
+    fn a_phase_change_draws_the_break_line_and_the_panel_follows_the_trace() {
+        let layout = Nv12Layout::packed(800, 360).unwrap();
+        let entries = real_entries(&layout, &[segment(0, 0, 30), segment(2, 30, 30)]);
+        assert!(entries.iter().any(|e| e.trace.lock_break));
+        assert!(entries.iter().any(|e| e.trace.decision.drop));
+        assert!(entries.iter().any(|e| e.trace.expected.is_some()));
+        assert_panel_mirrors_trace(&layout, &entries);
     }
 }

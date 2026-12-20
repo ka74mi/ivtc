@@ -6,6 +6,7 @@ pub mod eval;
 pub mod features;
 pub mod features_csv;
 pub mod font;
+pub mod harness;
 pub mod ivtc;
 pub mod nv12;
 pub mod overlay;
