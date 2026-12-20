@@ -45,6 +45,7 @@ const BLUE: Rgb = (80, 150, 255);
 const BLUE_DIM: Rgb = (40, 70, 120);
 const RED: Rgb = (235, 60, 60);
 const MAGENTA: Rgb = (220, 70, 220);
+const MAGENTA_DIM: Rgb = (100, 40, 100);
 const CYAN: Rgb = (60, 210, 220);
 const WHITE: Rgb = (240, 240, 240);
 const OFF: Rgb = (50, 50, 50);
@@ -176,7 +177,7 @@ pub fn log_line(entry: &Entry) -> String {
     let t = &entry.trace;
     let scores: Vec<String> = t.scores.iter().map(|s| format!("{s:.1}")).collect();
     format!(
-        "ivtc #{} t={} c={} p={} mc={} mp={} sad={} thr={} ev={} sc={} state={} used={} pos={} fit={} kind={} cb={} tt={} w={} wl={} drop={} out={} s={}",
+        "ivtc #{} t={} c={} p={} mc={} mp={} sad={} thr={} ev={} sc={} scc={} state={} used={} pos={} fit={} kind={} cb={} tt={} w={} wl={} drop={} out={} s={}",
         t.index,
         number(seconds(entry), 3),
         number(Some(t.comb_c), 3),
@@ -187,6 +188,7 @@ pub fn log_line(entry: &Entry) -> String {
         number(t.threshold, 2),
         side(t.event),
         u8::from(t.scene_change),
+        u8::from(t.scene_change_clustered),
         index_or_dash(t.state),
         index_or_dash(t.used),
         index_or_dash(t.decision.phase.map(usize::from)),
@@ -216,6 +218,7 @@ fn header(entry: &Entry) -> [String; 2] {
     for (on, word) in [
         (t.decision.drop, " DROP"),
         (t.scene_change, " SC"),
+        (t.scene_change_clustered, " CL"),
         (t.two_two, " 2:2"),
     ] {
         if on {
@@ -340,7 +343,12 @@ pub fn draw(data: &mut [u8], layout: &Nv12Layout, history: &VecDeque<Entry>, cur
             cv.fill(x, y(LOCK_Y), 2, LOCK, RED);
         }
         if t.scene_change {
-            cv.fill(x, y(MARK_Y), BAR, ROW / 2, MAGENTA);
+            let rgb = if t.scene_change_clustered {
+                MAGENTA_DIM
+            } else {
+                MAGENTA
+            };
+            cv.fill(x, y(MARK_Y), BAR, ROW / 2, rgb);
         }
         if t.two_two {
             cv.fill(x, y(MARK_Y + ROW / 2), BAR, ROW / 2, CYAN);
@@ -388,6 +396,7 @@ mod tests {
                 threshold: Some(0.6),
                 event: Some(Comb::Current),
                 scene_change: index.is_multiple_of(17),
+                scene_change_clustered: index.is_multiple_of(34),
                 scores: [0.0, 3.0, 16.0, 9.5, 1.0],
                 state: Some(2),
                 fits: Some(!index.is_multiple_of(3)),

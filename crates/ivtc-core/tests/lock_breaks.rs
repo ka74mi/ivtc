@@ -161,3 +161,26 @@ fn a_chain_of_close_scene_changes_stays_one_cluster() {
     let traces = run(features(&scenes, &[]));
     assert_eq!(traces[90 + 9 * 40].scores[LOCK], traces[90].scores[LOCK]);
 }
+
+#[test]
+fn the_trace_marks_scene_changes_that_did_not_decay_the_scores() {
+    let scenes = [
+        scene(90, Motion::Moving(LOCK)),
+        scene(30, Motion::Still),
+        scene(30, Motion::Still),
+        scene(60, Motion::Still),
+        scene(60, Motion::Still),
+    ];
+    let traces = run(features(&scenes, &[]));
+    let marks: Vec<(usize, bool)> = traces
+        .iter()
+        .filter(|t| t.scene_change)
+        .map(|t| (t.index, t.scene_change_clustered))
+        .collect();
+    assert_eq!(marks, [(90, false), (120, true), (150, true), (210, false)]);
+    assert!(
+        traces
+            .iter()
+            .all(|t| t.scene_change || !t.scene_change_clustered)
+    );
+}
