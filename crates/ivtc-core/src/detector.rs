@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
 use crate::decision::{Decision, Weave};
-use crate::features::{CombScore, DetectionFeatures, FrameFeatures, TELOP, ZonedFeatures};
+use crate::features::{CombScore, DetectionFeatures, FrameFeatures, LOGO, TELOP, ZonedFeatures};
 
 pub const LOOKAHEAD: usize = 31;
 pub const COMB_CORING: u8 = 4;
@@ -58,6 +58,7 @@ pub struct FrameTrace {
     pub lock_break: bool,
     pub lock_breaks: usize,
     pub telop_excluded: bool,
+    pub logo_excluded: bool,
     pub two_two: bool,
     pub used: Option<usize>,
     pub weave_by_lock: bool,
@@ -81,7 +82,7 @@ struct Observed {
     kind: Option<Comb>,
     lock_break: bool,
     lock_breaks: usize,
-    excluded: bool,
+    excluded: [bool; 2],
 }
 
 struct Pending {
@@ -120,7 +121,7 @@ pub struct Detector {
     last_drop: Option<usize>,
     lock_breaks: usize,
     last_scene_change: Option<usize>,
-    telop_until: Option<usize>,
+    zone_until: [Option<usize>; 2],
 }
 
 fn difference(c: f64, p: f64) -> f64 {
@@ -206,8 +207,8 @@ impl Detector {
         self.next_index += 1;
 
         let scene_change = self.scene_change(zoned.sad_frame);
-        let excluded = self.update_telop(index, &zoned, scene_change);
-        let features = zoned.combine(excluded);
+        let excluded = self.update_zones(index, &zoned, scene_change);
+        let features = zoned.combine(excluded[0], excluded[1]);
         let features = &features;
         let mut clustered = false;
         if scene_change {
@@ -282,16 +283,19 @@ impl Detector {
         sad.is_some_and(|s| s >= SC_MIN_SAD && s >= SC_RATIO * (base + 1.0))
     }
 
-    fn update_telop(&mut self, index: usize, f: &ZonedFeatures, scene_change: bool) -> bool {
-        let before = self.telop_until.is_some_and(|until| until >= index);
-        if let Some(p) = f.comb_p.filter(|_| !scene_change)
-            && f.comb_c.max_block(TELOP) >= COMB_THRESHOLD
-            && p.max_block(TELOP) >= COMB_THRESHOLD
-        {
-            self.telop_until = Some(index + ZONE_HOLD_FRAMES);
+    fn update_zones(&mut self, index: usize, f: &ZonedFeatures, scene_change: bool) -> [bool; 2] {
+        let active = |until: &[Option<usize>; 2]| until.map(|u| u.is_some_and(|u| u >= index));
+        let before = active(&self.zone_until);
+        if let Some(p) = f.comb_p.filter(|_| !scene_change) {
+            for (until, zone) in self.zone_until.iter_mut().zip([TELOP, LOGO]) {
+                if f.comb_c.max_block(zone) >= COMB_THRESHOLD && p.max_block(zone) >= COMB_THRESHOLD
+                {
+                    *until = Some(index + ZONE_HOLD_FRAMES);
+                }
+            }
         }
-        let now = self.telop_until.is_some_and(|until| until >= index);
-        if now && !before {
+        let now = active(&self.zone_until);
+        if now.iter().zip(before).any(|(&now, before)| now && !before) {
             self.floor_c.clear();
             self.floor_p.clear();
         }
@@ -441,7 +445,8 @@ impl Detector {
             kind: o.kind,
             lock_break: o.lock_break,
             lock_breaks: o.lock_breaks,
-            telop_excluded: o.excluded,
+            telop_excluded: o.excluded[0],
+            logo_excluded: o.excluded[1],
             two_two: frame.two_two,
             used: lock,
             weave_by_lock: frame.weave.is_none(),

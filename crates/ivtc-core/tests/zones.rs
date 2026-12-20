@@ -12,6 +12,7 @@ const ORDER: FieldOrder = FieldOrder::TopFirst;
 const FRAMES: usize = 200;
 const HOLD: usize = ivtc_core::detector::ZONE_HOLD_FRAMES;
 const TELOP: (usize, usize, usize, usize) = (0, 168, 256, 24);
+const LOGO: (usize, usize, usize, usize) = (0, 0, 64, 64);
 const SCROLL_SPEED: usize = 8;
 
 fn layout() -> Nv12Layout {
@@ -19,7 +20,7 @@ fn layout() -> Nv12Layout {
 }
 
 fn zones() -> Zones {
-    Zones::new(5)
+    Zones::new(5, 4, 2)
 }
 
 fn segment(motion: Motion) -> [Segment; 1] {
@@ -71,10 +72,16 @@ fn run(
     }
 }
 
-fn with_30i(telop: Range<usize>) -> impl Fn(usize, &mut Vec<u8>, &ivtc_core::synth::FrameTruth) {
+fn with_30i(
+    telop: Range<usize>,
+    logo: Range<usize>,
+) -> impl Fn(usize, &mut Vec<u8>, &ivtc_core::synth::FrameTruth) {
     move |index, data, _| {
         if telop.contains(&index) {
             overlay_30i(&layout(), ORDER, data, TELOP, index);
+        }
+        if logo.contains(&index) {
+            overlay_30i(&layout(), ORDER, data, LOGO, index);
         }
     }
 }
@@ -90,31 +97,50 @@ fn assert_clean(outcome: &Outcome) {
 
 #[test]
 fn without_zones_a_30i_telop_prevents_the_lock() {
-    let outcome = run(&segment(pan()), Zones::none(), with_30i(0..FRAMES));
+    let outcome = run(&segment(pan()), Zones::none(), with_30i(0..FRAMES, 0..0));
     assert_eq!(outcome.report.phase_locks[0].frames, None);
     assert!(outcome.report.combed_kept > 20, "{:?}", outcome.report);
 }
 
 #[test]
+fn without_zones_a_30i_logo_leaves_combed_frames() {
+    let outcome = run(&segment(pan()), Zones::none(), with_30i(0..0, 60..120));
+    assert!(outcome.report.combed_kept > 0, "{:?}", outcome.report);
+}
+
+#[test]
 fn a_telop_from_the_first_frame_does_not_delay_the_lock() {
-    let outcome = run(&segment(pan()), zones(), with_30i(0..FRAMES));
+    let outcome = run(&segment(pan()), zones(), with_30i(0..FRAMES, 0..0));
     assert_clean(&outcome);
     assert_eq!(outcome.report.phase_locks[0].frames, Some(0));
 }
 
 #[test]
 fn a_telop_appearing_after_the_lock_does_not_break_it() {
-    let outcome = run(&segment(pan()), zones(), with_30i(60..160));
+    let outcome = run(&segment(pan()), zones(), with_30i(60..160, 0..0));
+    assert_clean(&outcome);
+}
+
+#[test]
+fn a_logo_animation_does_not_break_the_lock() {
+    let outcome = run(&segment(pan()), zones(), with_30i(0..0, 60..120));
+    assert_clean(&outcome);
+}
+
+#[test]
+fn a_telop_and_a_logo_together_do_not_break_the_lock() {
+    let outcome = run(&segment(pan()), zones(), with_30i(60..160, 90..130));
     assert_clean(&outcome);
 }
 
 #[test]
 fn the_exclusion_starts_with_the_telop_and_ends_after_the_hold() {
-    let outcome = run(&segment(pan()), zones(), with_30i(60..160));
+    let outcome = run(&segment(pan()), zones(), with_30i(60..160, 0..0));
     let flags: Vec<bool> = outcome.traces.iter().map(|t| t.telop_excluded).collect();
     assert!(!flags[..60].iter().any(|&f| f));
     assert!(flags[61..160].iter().all(|&f| f));
     assert!(flags[160 + HOLD + 1..].iter().all(|&f| !f));
+    assert!(outcome.traces.iter().all(|t| !t.logo_excluded));
 }
 
 #[test]
@@ -163,6 +189,6 @@ fn the_ivtc_wrapper_reports_the_exclusion_in_its_log() {
     }
     ivtc.finish();
     let log = ivtc.take_log();
-    assert!(log[10].contains(" tl=0 "), "{}", log[10]);
-    assert!(log[100].contains(" tl=1 "), "{}", log[100]);
+    assert!(log[10].contains(" tl=0 lg=0 "), "{}", log[10]);
+    assert!(log[100].contains(" tl=1 lg=0 "), "{}", log[100]);
 }

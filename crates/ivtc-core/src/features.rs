@@ -31,35 +31,58 @@ pub struct CombScore {
     pub max_block: f64,
 }
 
-pub const ZONES: usize = 2;
+pub const ZONES: usize = 3;
 pub const REST: usize = 0;
 pub const TELOP: usize = 1;
+pub const LOGO: usize = 2;
 
 const TELOP_START_PERCENT: usize = 85;
+const LOGO_PICTURE_WIDTH: usize = 1920;
+const LOGO_WIDTH: usize = 544;
+const LOGO_HEIGHT: usize = 246;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Zones {
     telop_row: usize,
+    logo_cols: usize,
+    logo_rows: usize,
 }
 
 impl Zones {
     pub const fn none() -> Self {
         Self {
             telop_row: usize::MAX,
+            logo_cols: 0,
+            logo_rows: 0,
         }
     }
 
-    pub const fn new(telop_row: usize) -> Self {
-        Self { telop_row }
+    pub const fn new(telop_row: usize, logo_cols: usize, logo_rows: usize) -> Self {
+        Self {
+            telop_row,
+            logo_cols,
+            logo_rows,
+        }
     }
 
     pub fn for_layout(layout: &Nv12Layout) -> Self {
-        Self::new((layout.height as usize * TELOP_START_PERCENT / 100 / BLOCK_HEIGHT).max(1))
+        let telop_row = (layout.height as usize * TELOP_START_PERCENT / 100 / BLOCK_HEIGHT).max(1);
+        let (logo_cols, logo_rows) = if layout.width as usize == LOGO_PICTURE_WIDTH {
+            (
+                LOGO_WIDTH.div_ceil(BLOCK_WIDTH),
+                LOGO_HEIGHT.div_ceil(BLOCK_HEIGHT),
+            )
+        } else {
+            (0, 0)
+        };
+        Self::new(telop_row, logo_cols, logo_rows)
     }
 
-    fn zone(&self, block_y: usize) -> usize {
+    fn zone(&self, block_x: usize, block_y: usize) -> usize {
         if block_y >= self.telop_row {
             TELOP
+        } else if block_x < self.logo_cols && block_y < self.logo_rows {
+            LOGO
         } else {
             REST
         }
@@ -91,12 +114,12 @@ impl ZonedComb {
         self.0[zone].max_block
     }
 
-    pub fn combine(&self, telop_excluded: bool) -> CombScore {
+    pub fn combine(&self, telop_excluded: bool, logo_excluded: bool) -> CombScore {
         let mut sum = 0.0;
         let mut area = 0.0;
         let mut max_block: f64 = 0.0;
         for (zone, z) in self.0.iter().enumerate() {
-            if zone == TELOP && telop_excluded {
+            if (zone == TELOP && telop_excluded) || (zone == LOGO && logo_excluded) {
                 continue;
             }
             sum += z.sum;
@@ -118,10 +141,12 @@ pub struct ZonedFeatures {
 }
 
 impl ZonedFeatures {
-    pub fn combine(&self, telop_excluded: bool) -> DetectionFeatures {
+    pub fn combine(&self, telop_excluded: bool, logo_excluded: bool) -> DetectionFeatures {
         DetectionFeatures {
-            comb_c: self.comb_c.combine(telop_excluded),
-            comb_p: self.comb_p.map(|p| p.combine(telop_excluded)),
+            comb_c: self.comb_c.combine(telop_excluded, logo_excluded),
+            comb_p: self
+                .comb_p
+                .map(|p| p.combine(telop_excluded, logo_excluded)),
             sad_frame: self.sad_frame,
         }
     }
@@ -264,7 +289,7 @@ fn comb_zones(top: Luma, bottom: Luma, coring: i32, zones: &Zones) -> ZonedComb 
         } else {
             BLOCK_HEIGHT
         };
-        let zone = &mut out[zones.zone(block_y)];
+        let zone = &mut out[zones.zone(block_x, block_y)];
         zone.sum += count as f64;
         zone.area += (cols * rows) as f64;
         zone.max_block = zone
@@ -275,7 +300,7 @@ fn comb_zones(top: Luma, bottom: Luma, coring: i32, zones: &Zones) -> ZonedComb 
 }
 
 fn comb_score(top: Luma, bottom: Luma, coring: i32) -> CombScore {
-    comb_zones(top, bottom, coring, &Zones::none()).combine(false)
+    comb_zones(top, bottom, coring, &Zones::none()).combine(false, false)
 }
 
 fn row_sum(row: &[u8]) -> u64 {
@@ -667,13 +692,17 @@ mod tests {
         let layout = Nv12Layout::packed(64, 40).unwrap();
         let prev = pseudo_random(layout.frame_size(), 7, 30);
         let cur = pseudo_random(layout.frame_size(), 8, 30);
-        for zones in [Zones::none(), Zones::new(1), Zones::for_layout(&layout)] {
+        for zones in [
+            Zones::none(),
+            Zones::new(1, 2, 1),
+            Zones::for_layout(&layout),
+        ] {
             for order in [FieldOrder::TopFirst, FieldOrder::BottomFirst] {
                 let full = analyze_frame(&layout, order, 4, Some(&prev), &cur, None).unwrap();
                 let lite = analyze_detection(&layout, order, 4, &zones, Some(&prev), &cur).unwrap();
-                assert_eq!(lite.combine(false), DetectionFeatures::from(&full));
+                assert_eq!(lite.combine(false, false), DetectionFeatures::from(&full));
                 let first = analyze_detection(&layout, order, 4, &zones, None, &cur).unwrap();
-                assert_eq!(first.combine(false).comb_c, full.comb_c);
+                assert_eq!(first.combine(false, false).comb_c, full.comb_c);
                 assert_eq!((first.comb_p, first.sad_frame), (None, None));
             }
         }
@@ -693,22 +722,30 @@ mod tests {
             pseudo_random(layout.frame_size(), 22, 255),
         );
         let (top, bottom) = (Luma::new(&a, &layout), Luma::new(&b, &layout));
-        let zones = Zones::new(3);
+        let zones = Zones::new(3, 2, 1);
         let zoned = comb_zones(top, bottom, 4, &zones);
         let whole = comb_score(top, bottom, 4);
-        assert_eq!(zoned.combine(false), whole);
+        assert_eq!(zoned.combine(false, false), whole);
         let area: f64 = zoned.0.iter().map(|z| z.area).sum();
         assert_eq!(area, 64.0 * 128.0);
         assert!(zoned.0.iter().all(|z| z.area > 0.0));
-        let rest = zoned.combine(true);
+        let rest = zoned.combine(true, true);
         assert_eq!(rest.max_block, zoned.max_block(REST));
         assert_eq!(rest.mean, zoned.0[REST].sum / zoned.0[REST].area);
-        assert_eq!(zoned.max_block(TELOP).max(rest.max_block), whole.max_block);
+        assert_eq!(
+            zoned
+                .max_block(TELOP)
+                .max(zoned.max_block(LOGO))
+                .max(rest.max_block),
+            whole.max_block
+        );
     }
 
     #[test]
-    fn the_telop_zone_starts_at_the_block_row_below_85_percent_of_the_height() {
-        let layout = Nv12Layout::packed(1920, 1080).unwrap();
-        assert_eq!(Zones::for_layout(&layout), Zones::new(28));
+    fn logo_zone_exists_only_for_1920_wide_pictures() {
+        let wide = Nv12Layout::packed(1920, 1080).unwrap();
+        let narrow = Nv12Layout::packed(1440, 1080).unwrap();
+        assert_eq!(Zones::for_layout(&wide), Zones::new(28, 34, 8));
+        assert_eq!(Zones::for_layout(&narrow), Zones::new(28, 0, 0));
     }
 }
