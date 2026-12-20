@@ -176,7 +176,7 @@ pub fn log_line(entry: &Entry) -> String {
     let t = &entry.trace;
     let scores: Vec<String> = t.scores.iter().map(|s| format!("{s:.1}")).collect();
     format!(
-        "ivtc #{} t={} c={} p={} mc={} mp={} sad={} thr={} ev={} sc={} state={} used={} pos={} fit={} kind={} tt={} w={} wl={} drop={} out={} s={}",
+        "ivtc #{} t={} c={} p={} mc={} mp={} sad={} thr={} ev={} sc={} state={} used={} pos={} fit={} kind={} cb={} tt={} w={} wl={} drop={} out={} s={}",
         t.index,
         number(seconds(entry), 3),
         number(Some(t.comb_c), 3),
@@ -192,6 +192,7 @@ pub fn log_line(entry: &Entry) -> String {
         index_or_dash(t.decision.phase.map(usize::from)),
         t.fits.map_or("-", |f| if f { "1" } else { "0" }),
         side(t.kind),
+        t.lock_breaks,
         u8::from(t.two_two),
         weave_letter(t.decision.weave),
         u8::from(t.weave_by_lock),
@@ -204,10 +205,11 @@ pub fn log_line(entry: &Entry) -> String {
 fn header(entry: &Entry) -> [String; 2] {
     let t = &entry.trace;
     let mut first = format!(
-        "#{} T={} LOCK={} POS={} W={}",
+        "#{} T={} LOCK={} CB={} POS={} W={}",
         t.index,
         number(seconds(entry), 1),
         index_or_dash(t.state),
+        t.lock_breaks,
         index_or_dash(t.decision.phase.map(usize::from)),
         weave_letter(t.decision.weave),
     );
@@ -390,6 +392,8 @@ mod tests {
                 state: Some(2),
                 fits: Some(!index.is_multiple_of(3)),
                 kind: Some(Comb::Current),
+                lock_break: index.is_multiple_of(13),
+                lock_breaks: index / 13,
                 two_two: index.is_multiple_of(11),
                 used: Some(2),
                 weave_by_lock: true,
@@ -472,6 +476,7 @@ mod tests {
             "state=2 ",
             "pos=2 ",
             "fit=1 ",
+            "cb=0 ",
             "w=P ",
             "wl=1 ",
             "drop=1 ",
@@ -485,7 +490,7 @@ mod tests {
     #[test]
     fn the_header_names_the_frame_and_flags() {
         let [first, second] = header(&entry(17));
-        assert_eq!(first, "#17 T=0.6 LOCK=2 POS=2 W=P DROP SC");
+        assert_eq!(first, "#17 T=0.6 LOCK=2 CB=1 POS=2 W=P DROP SC");
         assert_eq!(second, "C=1.40 P=0.20 OUT=0.70 THR=0.60 EV=C FIT=OK");
     }
 }
