@@ -30,7 +30,7 @@ pub struct Ivtc {
     retimer: Retimer<Held>,
     overlay: bool,
     history: VecDeque<Entry>,
-    log: Vec<String>,
+    entries: Vec<Entry>,
 }
 
 impl Ivtc {
@@ -45,7 +45,7 @@ impl Ivtc {
             retimer: Retimer::default(),
             overlay: false,
             history: VecDeque::new(),
-            log: Vec::new(),
+            entries: Vec::new(),
         }
     }
 
@@ -85,8 +85,12 @@ impl Ivtc {
         self.waiting.len() + self.retimer.len()
     }
 
+    pub(crate) fn take_entries(&mut self) -> Vec<Entry> {
+        std::mem::take(&mut self.entries)
+    }
+
     pub fn take_log(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.log)
+        self.take_entries().iter().map(log_line).collect()
     }
 
     pub fn finish(&mut self) -> Vec<Picture> {
@@ -140,7 +144,7 @@ impl Ivtc {
                 time: meta.time,
                 output_comb,
             };
-            self.log.push(log_line(&entry));
+            self.entries.push(entry);
             remember(&mut self.history, entry);
         }
         self.release(released, out);

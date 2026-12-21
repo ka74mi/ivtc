@@ -2,10 +2,10 @@ use std::fs;
 use std::path::Path;
 
 use ivtc_core::decision::passthrough;
-use ivtc_core::detector::detect;
 use ivtc_core::eval::{PhaseLock, Report, evaluate};
 use ivtc_core::features::FrameFeatures;
 use ivtc_core::features_csv::parse;
+use ivtc_core::harness::detect;
 use ivtc_core::synth::{Cadence, FrameTruth, Motion, Segment, truth};
 
 const THRESHOLD: f64 = 0.6;

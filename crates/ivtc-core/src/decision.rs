@@ -2,13 +2,14 @@ use crate::features::FrameFeatures;
 
 pub const CADENCE_PERIOD: u8 = 5;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Weave {
+    #[default]
     Current,
     Previous,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Decision {
     pub weave: Weave,
     pub drop: bool,

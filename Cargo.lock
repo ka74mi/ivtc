@@ -12,6 +12,9 @@ dependencies = [
 [[package]]
 name = "ivtc-core"
 version = "0.1.0"
+dependencies = [
+ "ivtc-core",
+]
 
 [[package]]
 name = "ivtc-dmo"

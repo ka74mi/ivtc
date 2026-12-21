@@ -33,6 +33,9 @@ jobs:
         run: rustup toolchain install
       - name: rustfmt
         run: cargo fmt --all -- --check
+      - name: clippy (本番ライブラリ)
+        # test-support フィーチャを外した状態で、本番コードがテスト専用の補助に依存していないことを確かめる。
+        run: cargo clippy --workspace --lib --locked -- -D warnings
       - name: clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: test

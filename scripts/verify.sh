@@ -65,5 +65,6 @@ fi
 
 bash scripts/check-worklog.sh
 cargo fmt --all -- --check
+cargo clippy --workspace --lib --locked --target "$target" -- -D warnings
 cargo clippy --workspace --all-targets --locked --target "$target" -- -D warnings
 cargo test -p ivtc-core -p ivtc-cli -p xtask --locked

@@ -1,7 +1,15 @@
-use ivtc_core::detector::{Detector, FrameTrace, expected_comb};
+use ivtc_core::detector::FrameTrace;
 use ivtc_core::features::{CombScore, DetectionFeatures};
+use ivtc_core::harness::trace;
 
 const LOCK: usize = 2;
+const COMB_SIDES: [(bool, bool); 5] = [
+    (false, true),
+    (false, true),
+    (true, false),
+    (true, false),
+    (false, false),
+];
 const SCENE_CHANGE_SAD: f64 = 80.0;
 const QUIET_SAD: f64 = 2.0;
 
@@ -34,7 +42,7 @@ fn features(scenes: &[Scene], strays: &[usize]) -> Vec<DetectionFeatures> {
         for offset in 0..scene.frames {
             let index = out.len();
             let (current, previous) = match scene.motion {
-                Motion::Moving(lock) => expected_comb(lock, index),
+                Motion::Moving(lock) => COMB_SIDES[(index + 4 - lock) % 5],
                 Motion::Still => (false, false),
                 Motion::Previous => (false, true),
             };
@@ -54,17 +62,6 @@ fn features(scenes: &[Scene], strays: &[usize]) -> Vec<DetectionFeatures> {
     out
 }
 
-fn run(features: Vec<DetectionFeatures>) -> Vec<FrameTrace> {
-    let mut detector = Detector::new();
-    let mut traces: Vec<FrameTrace> = features
-        .into_iter()
-        .filter_map(|f| detector.push_traced(f))
-        .map(|(_, trace)| trace)
-        .collect();
-    traces.extend(detector.flush_traced().into_iter().map(|(_, trace)| trace));
-    traces
-}
-
 fn stray_slot(from: usize) -> usize {
     (from..).find(|&i| (i + 5 - 1 - LOCK) % 5 == 4).unwrap()
 }
@@ -75,7 +72,7 @@ fn breaks(traces: &[FrameTrace]) -> usize {
 
 #[test]
 fn a_steady_cadence_never_breaks_the_lock() {
-    let traces = run(features(&[scene(200, Motion::Moving(LOCK))], &[]));
+    let traces = trace(features(&[scene(200, Motion::Moving(LOCK))], &[]));
     assert!(traces.iter().all(|t| !t.lock_break));
     assert_eq!(breaks(&traces), 0);
 }
@@ -83,7 +80,7 @@ fn a_steady_cadence_never_breaks_the_lock() {
 #[test]
 fn a_direct_switch_to_another_phase_counts_as_one_break() {
     let scenes = [scene(100, Motion::Moving(2)), scene(100, Motion::Moving(4))];
-    let traces = run(features(&scenes, &[]));
+    let traces = trace(features(&scenes, &[]));
     assert_eq!(breaks(&traces), 1);
     assert_eq!(traces.iter().filter(|t| t.lock_break).count(), 1);
     let flagged = traces.iter().find(|t| t.lock_break).unwrap();
@@ -97,7 +94,7 @@ fn losing_the_lock_counts_as_one_break() {
         scene(100, Motion::Moving(LOCK)),
         scene(60, Motion::Previous),
     ];
-    let traces = run(features(&scenes, &[]));
+    let traces = trace(features(&scenes, &[]));
     assert_eq!(breaks(&traces), 1);
     assert_eq!(traces.last().unwrap().state, None);
 }
@@ -109,7 +106,7 @@ fn the_count_is_cumulative_at_each_frame() {
         scene(100, Motion::Moving(4)),
         scene(100, Motion::Moving(1)),
     ];
-    let traces = run(features(&scenes, &[]));
+    let traces = trace(features(&scenes, &[]));
     let counts: Vec<usize> = traces.iter().map(|t| t.lock_breaks).collect();
     assert!(counts.windows(2).all(|w| w[0] <= w[1]));
     assert_eq!(breaks(&traces), 2);
@@ -122,7 +119,7 @@ fn a_still_flashback_with_scene_changes_every_second_keeps_the_lock() {
     scenes.push(scene(60, Motion::Moving(LOCK)));
     let tail = 90 + 5 * 30;
     let stray = stray_slot(tail + 1);
-    let traces = run(features(&scenes, &[stray]));
+    let traces = trace(features(&scenes, &[stray]));
     assert_eq!(breaks(&traces), 0);
     assert!(traces.iter().all(|t| t.state == Some(LOCK) || t.index < 40));
 }
@@ -133,7 +130,7 @@ fn halves_at(gap: usize) -> bool {
         scene(gap, Motion::Still),
         scene(30, Motion::Still),
     ];
-    let traces = run(features(&scenes, &[]));
+    let traces = trace(features(&scenes, &[]));
     let second = 90 + gap;
     let before = traces[second - 1].scores[LOCK];
     let after = traces[second].scores[LOCK];
@@ -158,7 +155,7 @@ fn a_scene_change_after_the_window_decays_the_scores_again() {
 fn a_chain_of_close_scene_changes_stays_one_cluster() {
     let mut scenes = vec![scene(90, Motion::Moving(LOCK))];
     scenes.extend((0..10).map(|_| scene(40, Motion::Still)));
-    let traces = run(features(&scenes, &[]));
+    let traces = trace(features(&scenes, &[]));
     assert_eq!(traces[90 + 9 * 40].scores[LOCK], traces[90].scores[LOCK]);
 }
 
@@ -171,7 +168,7 @@ fn the_trace_marks_scene_changes_that_did_not_decay_the_scores() {
         scene(60, Motion::Still),
         scene(60, Motion::Still),
     ];
-    let traces = run(features(&scenes, &[]));
+    let traces = trace(features(&scenes, &[]));
     let marks: Vec<(usize, bool)> = traces
         .iter()
         .filter(|t| t.scene_change)

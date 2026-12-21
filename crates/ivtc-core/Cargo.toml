@@ -5,7 +5,13 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+test-support = []
+
 [dependencies]
+
+[dev-dependencies]
+ivtc-core = { path = ".", features = ["test-support"] }
 
 [lints]
 workspace = true
