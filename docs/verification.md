@@ -23,4 +23,5 @@ IVTC の判定の合否と、解析で増やしてよいものを定める。
 - デバッグ表示とトレースは、判定が返す `FrameTrace` だけを読む。表示側で判定や定数を再計算しない。
 - 判定に項目を足すときは、`FrameTrace` にフィールドを足す。`log_line`、`header`、`draw` は `FrameTrace` を全フィールドに分解しているため、表示の追加漏れはコンパイルエラーになる。表示しない項目は `_` で束縛し、意図して省いたことを残す。
 - 表示と実際の出力の一致は、`crates/ivtc-core/tests/trace_matches_output.rs` と `overlay.rs` のテストで確認する。新しい判定の項目は、これらの確認対象に加える。
-- 判定のトレースだけが必要なテストは `detector::trace` を使う。画像から `Ivtc` を実行するテストは `harness::run` を使い、`Entry` を `take_entries` で取り出す。
+- 判定のトレースだけが必要なテストは `harness::trace` を使う。画像から `Ivtc` を実行するテストは `harness::run` を使い、`Entry` を取り出す。
+- テストだけが使う補助 (`synth`、`eval`、`features_csv`、`harness`) は、`ivtc-core` の `test-support` フィーチャの下に置く。テストでは自動で有効になる。`verify.sh` は、フィーチャを外した本番ビルドも検査する。
