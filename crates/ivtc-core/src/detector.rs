@@ -1,15 +1,15 @@
 use std::collections::VecDeque;
 
 use crate::decision::{CADENCE_PERIOD, Decision, Weave};
-use crate::features::{CombScore, DetectionFeatures, FrameFeatures, LOGO, TELOP, ZonedFeatures};
+use crate::features::{CombScore, DetectionFeatures, LOGO, TELOP, ZonedFeatures};
 
 pub const LOOKAHEAD: usize = 31;
 pub const COMB_CORING: u8 = 4;
 
-pub const PERIOD: usize = CADENCE_PERIOD as usize;
-pub const DROP_POSITION: u8 = 2;
+pub(crate) const PERIOD: usize = CADENCE_PERIOD as usize;
+const DROP_POSITION: u8 = 2;
 
-pub const COMB_THRESHOLD: f64 = 0.6;
+pub(crate) const COMB_THRESHOLD: f64 = 0.6;
 const FLOOR_RATIO: f64 = 2.0;
 const FLOOR_FRAMES: usize = 20;
 const FLOOR_MIN_FRAMES: usize = 5;
@@ -25,7 +25,7 @@ const SC_CLUSTER_FRAMES: usize = 45;
 
 const HIT_SCORE: f64 = 1.0;
 const MISS_SCORE: f64 = 2.0;
-pub const SCORE_CAP: f64 = 16.0;
+pub(crate) const SCORE_CAP: f64 = 16.0;
 const LOCK_MARGIN: f64 = 4.0;
 
 pub const ZONE_HOLD_FRAMES: usize = 15;
@@ -74,7 +74,7 @@ struct Pending {
     lock: Option<Option<usize>>,
 }
 
-pub fn expected_comb(lock: usize, index: usize) -> Option<Comb> {
+fn expected_comb(lock: usize, index: usize) -> Option<Comb> {
     match (index + PERIOD - 1 - lock) % PERIOD {
         2 | 3 => Some(Comb::Current),
         0 | 1 => Some(Comb::Previous),
@@ -411,22 +411,4 @@ impl Detector {
         trace.decision = decision;
         Some((decision, trace))
     }
-}
-
-pub fn trace<F: Into<ZonedFeatures>>(features: impl IntoIterator<Item = F>) -> Vec<FrameTrace> {
-    let mut detector = Detector::new();
-    let mut traces: Vec<FrameTrace> = features
-        .into_iter()
-        .filter_map(|f| detector.push_traced(f))
-        .map(|(_, trace)| trace)
-        .collect();
-    traces.extend(detector.flush_traced().into_iter().map(|(_, trace)| trace));
-    traces
-}
-
-pub fn detect(features: &[FrameFeatures]) -> Vec<Decision> {
-    trace(features)
-        .into_iter()
-        .map(|trace| trace.decision)
-        .collect()
 }

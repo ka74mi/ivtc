@@ -1,7 +1,15 @@
-use ivtc_core::detector::{Comb, FrameTrace, expected_comb, trace};
+use ivtc_core::detector::FrameTrace;
 use ivtc_core::features::{CombScore, DetectionFeatures};
+use ivtc_core::harness::trace;
 
 const LOCK: usize = 2;
+const COMB_SIDES: [(bool, bool); 5] = [
+    (false, true),
+    (false, true),
+    (true, false),
+    (true, false),
+    (false, false),
+];
 const SCENE_CHANGE_SAD: f64 = 80.0;
 const QUIET_SAD: f64 = 2.0;
 
@@ -34,10 +42,7 @@ fn features(scenes: &[Scene], strays: &[usize]) -> Vec<DetectionFeatures> {
         for offset in 0..scene.frames {
             let index = out.len();
             let (current, previous) = match scene.motion {
-                Motion::Moving(lock) => {
-                    let side = expected_comb(lock, index);
-                    (side == Some(Comb::Current), side == Some(Comb::Previous))
-                }
+                Motion::Moving(lock) => COMB_SIDES[(index + 4 - lock) % 5],
                 Motion::Still => (false, false),
                 Motion::Previous => (false, true),
             };

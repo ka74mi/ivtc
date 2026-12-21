@@ -1,4 +1,6 @@
-use crate::features::FieldOrder;
+use crate::decision::Decision;
+use crate::detector::{Detector, FrameTrace};
+use crate::features::{FieldOrder, FrameFeatures, ZonedFeatures};
 use crate::ivtc::{Ivtc, Picture};
 use crate::nv12::Nv12Layout;
 use crate::overlay::Entry;
@@ -34,4 +36,22 @@ pub fn run(layout: &Nv12Layout, order: FieldOrder, frames: &[SynthFrame], overla
         pictures,
         entries: ivtc.take_entries(),
     }
+}
+
+pub fn trace<F: Into<ZonedFeatures>>(features: impl IntoIterator<Item = F>) -> Vec<FrameTrace> {
+    let mut detector = Detector::new();
+    let mut traces: Vec<FrameTrace> = features
+        .into_iter()
+        .filter_map(|f| detector.push_traced(f))
+        .map(|(_, trace)| trace)
+        .collect();
+    traces.extend(detector.flush_traced().into_iter().map(|(_, trace)| trace));
+    traces
+}
+
+pub fn detect(features: &[FrameFeatures]) -> Vec<Decision> {
+    trace(features)
+        .into_iter()
+        .map(|trace| trace.decision)
+        .collect()
 }

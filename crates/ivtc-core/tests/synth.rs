@@ -1,7 +1,7 @@
 use ivtc_core::decision::{Weave, passthrough};
-use ivtc_core::detector::detect;
 use ivtc_core::eval::evaluate;
 use ivtc_core::features::{FieldOrder, FrameFeatures, analyze_frame};
+use ivtc_core::harness::detect;
 use ivtc_core::nv12::Nv12Layout;
 use ivtc_core::synth::{Cadence, Motion, Segment, SynthError, SynthFrame, generate, truth};
 

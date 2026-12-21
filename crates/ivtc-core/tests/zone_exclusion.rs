@@ -1,5 +1,6 @@
-use ivtc_core::detector::{ZONE_HOLD_FRAMES, trace};
+use ivtc_core::detector::ZONE_HOLD_FRAMES;
 use ivtc_core::features::{LOGO, REST, TELOP, ZONES, Zone, ZonedComb, ZonedFeatures};
+use ivtc_core::harness::trace;
 
 const QUIET_SAD: f64 = 2.0;
 

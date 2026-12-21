@@ -1,12 +1,14 @@
 use ivtc_core::compose::compose;
+use ivtc_core::decision::CADENCE_PERIOD;
 use ivtc_core::decision::Weave;
-use ivtc_core::detector::{COMB_CORING, DROP_POSITION, FrameTrace, PERIOD};
+use ivtc_core::detector::{COMB_CORING, FrameTrace};
 use ivtc_core::features::{FieldOrder, Zones, comb_current_zoned};
 use ivtc_core::harness::run;
 use ivtc_core::nv12::Nv12Layout;
 use ivtc_core::overlay::log_line;
 use ivtc_core::synth::{Cadence, Motion, Segment, generate};
 
+const DROP_POSITION: u8 = 2;
 const ORDERS: [FieldOrder; 2] = [FieldOrder::TopFirst, FieldOrder::BottomFirst];
 
 fn segment(cadence: Cadence, scene: u32, start: u32, frames: usize) -> Segment {
@@ -95,7 +97,8 @@ fn check(layout: &Nv12Layout, order: FieldOrder, script: &[Segment]) -> Seen {
         }
         seen.previous_weaves += usize::from(t.decision.weave == Weave::Previous);
 
-        let position = |r: usize| ((t.index + PERIOD - 1 - r) % PERIOD) as u8;
+        let period = usize::from(CADENCE_PERIOD);
+        let position = |r: usize| ((t.index + period - 1 - r) % period) as u8;
         let phase = t.used.filter(|_| !t.two_two).map(position);
         assert_eq!(t.decision.phase, phase, "phase {at}");
         assert!(!t.decision.drop || phase == Some(DROP_POSITION), "{at}");

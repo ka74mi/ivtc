@@ -2,10 +2,11 @@ use std::fs;
 use std::path::Path;
 
 use ivtc_core::decision::passthrough;
-use ivtc_core::detector::{Detector, LOOKAHEAD, detect};
+use ivtc_core::detector::{Detector, LOOKAHEAD};
 use ivtc_core::eval::{PhaseLock, Report, evaluate};
 use ivtc_core::features::FrameFeatures;
 use ivtc_core::features_csv::parse;
+use ivtc_core::harness::detect;
 use ivtc_core::synth::{Cadence, FrameTruth, Motion, Segment, truth};
 
 const FRAMES: [usize; 10] = [301, 150, 150, 120, 151, 100, 100, 90, 100, 120];

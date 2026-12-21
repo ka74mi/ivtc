@@ -85,7 +85,7 @@ impl Ivtc {
         self.waiting.len() + self.retimer.len()
     }
 
-    pub fn take_entries(&mut self) -> Vec<Entry> {
+    pub(crate) fn take_entries(&mut self) -> Vec<Entry> {
         std::mem::take(&mut self.entries)
     }
 
