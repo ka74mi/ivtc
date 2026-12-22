@@ -3,6 +3,8 @@ use std::path::PathBuf;
 use ivtc_core::features::FieldOrder;
 use ivtc_core::nv12::Nv12Layout;
 
+use crate::score::DEFAULT_SAME_THRESHOLD;
+
 pub const DEFAULT_CORING: u8 = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +26,53 @@ pub struct RunConfig {
     pub order: FieldOrder,
     pub trace: Option<PathBuf>,
     pub times: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScoreConfig {
+    pub width: usize,
+    pub height: usize,
+    pub threshold: f64,
+    pub trace: PathBuf,
+    pub list: Option<PathBuf>,
+}
+
+pub fn parse_score(args: &[String]) -> Result<ScoreConfig, String> {
+    let (mut width, mut height, mut trace, mut list) = (None, None, None, None);
+    let mut threshold = DEFAULT_SAME_THRESHOLD;
+
+    let mut iter = args.iter();
+    while let Some(name) = iter.next() {
+        let value = iter
+            .next()
+            .ok_or_else(|| format!("{name} に値がありません"))?;
+        match name.as_str() {
+            "--width" => width = Some(parse_number::<u32>(name, value)?),
+            "--height" => height = Some(parse_number::<u32>(name, value)?),
+            "--same-threshold" => {
+                threshold = value
+                    .parse()
+                    .ok()
+                    .filter(|t: &f64| t.is_finite() && *t >= 0.0)
+                    .ok_or_else(|| format!("{name} は 0 以上の数値を指定してください: {value}"))?;
+            }
+            "--trace" => trace = Some(PathBuf::from(value)),
+            "--list" => list = Some(PathBuf::from(value)),
+            _ => return Err(format!("不明なオプションです: {name}")),
+        }
+    }
+
+    let size = |value: Option<u32>, name: &str| match value {
+        Some(0) | None => Err(format!("{name} に 1 以上の値が必要です")),
+        Some(v) => Ok(v as usize),
+    };
+    Ok(ScoreConfig {
+        width: size(width, "--width")?,
+        height: size(height, "--height")?,
+        threshold,
+        trace: trace.ok_or("--trace が必要です")?,
+        list,
+    })
 }
 
 fn parse_input(
@@ -218,5 +267,19 @@ mod tests {
         let mut dump = vec!["--width", "8", "--height", "8", "--field-order", "tff"];
         dump.extend(["--trace", "a.log"]);
         assert!(parse(&args(&dump)).is_err());
+    }
+
+    #[test]
+    fn parses_score_and_requires_its_inputs() {
+        let base = ["--width", "1440", "--height", "1080", "--trace", "a.log"];
+        let config = parse_score(&args(&base)).unwrap();
+        assert_eq!((config.width, config.height), (1440, 1080));
+        assert_eq!(config.threshold, DEFAULT_SAME_THRESHOLD);
+        assert_eq!(config.list, None);
+
+        assert!(parse_score(&args(&base[..4])).is_err());
+        let mut negative = base.to_vec();
+        negative.extend(["--same-threshold", "-1"]);
+        assert!(parse_score(&args(&negative)).is_err());
     }
 }
