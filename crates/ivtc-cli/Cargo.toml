@@ -8,5 +8,8 @@ license.workspace = true
 [dependencies]
 ivtc-core.workspace = true
 
+[dev-dependencies]
+ivtc-core = { workspace = true, features = ["test-support"] }
+
 [lints]
 workspace = true

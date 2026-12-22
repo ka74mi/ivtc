@@ -3,6 +3,7 @@ use std::io::{self, Read, Write};
 use ivtc_core::features::{FrameFeatures, analyze_frame};
 
 use crate::args::Config;
+use crate::input::read_frame;
 
 pub const CSV_HEADER: &str = "frame,comb_c_mean,comb_c_max,comb_p_mean,comb_p_max,comb_n_mean,comb_n_max,sad_fs,sad_ss,sad_po,sad_co,sad_frame,mean_luma";
 
@@ -27,31 +28,6 @@ pub fn csv_row(index: u64, f: &FrameFeatures) -> String {
         value(Some(f.mean_luma)),
     ];
     fields.join(",")
-}
-
-fn read_frame<R: Read>(reader: &mut R, buf: &mut [u8]) -> io::Result<bool> {
-    let mut filled = 0;
-    while filled < buf.len() {
-        match reader.read(&mut buf[filled..]) {
-            Ok(0) => break,
-            Ok(n) => filled += n,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-            Err(e) => return Err(e),
-        }
-    }
-    if filled == buf.len() {
-        Ok(true)
-    } else if filled == 0 {
-        Ok(false)
-    } else {
-        Err(io::Error::new(
-            io::ErrorKind::UnexpectedEof,
-            format!(
-                "最後のフレームが途中で終わっています ({filled} / {} バイト)",
-                buf.len()
-            ),
-        ))
-    }
 }
 
 pub fn run<R: Read, W: Write>(

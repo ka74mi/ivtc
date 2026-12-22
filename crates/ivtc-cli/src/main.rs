@@ -1,23 +1,33 @@
 mod args;
 mod dump;
+mod input;
+mod run;
 
+use std::fs::File;
 use std::io::{self, BufWriter, Write};
+use std::path::Path;
 use std::process::ExitCode;
 
 const USAGE: &str = "\
 使い方:
   ivtc-cli dump --width <幅> --height <高さ> --field-order <tff|bff> [--coring <0-255>]
+  ivtc-cli run  --width <幅> --height <高さ> --field-order <tff|bff> [--trace <パス>] [--times <パス>]
 
-標準入力から NV12 の raw フレームを読み、フレームごとの特徴量を CSV で標準出力へ書き出す。
+dump は標準入力から NV12 の raw フレームを読み、フレームごとの特徴量を CSV で標準出力へ書き出す。
+run は標準入力から NV12 の raw フレームを読み、IVTC 後の NV12 を標準出力へ書き出す。
+--trace は判定のトレース、--times は出力フレームの時刻 (100 ns 単位) の書き出し先。
 
 例:
   ffmpeg -ss <開始> -t <長さ> -i in.ts -an -fps_mode passthrough -pix_fmt nv12 -f rawvideo - \\
-    | ivtc-cli dump --width 1440 --height 1080 --field-order tff > out.csv";
+    | ivtc-cli dump --width 1440 --height 1080 --field-order tff > out.csv
+  ffmpeg -i in.ts -an -fps_mode passthrough -pix_fmt nv12 -f rawvideo - \\
+    | ivtc-cli run --width 1440 --height 1080 --field-order tff --trace trace.log > out.nv12";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.split_first() {
         Some((command, rest)) if command == "dump" => run_dump(rest),
+        Some((command, rest)) if command == "run" => run_ivtc(rest),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -47,6 +57,62 @@ fn run_dump(args: &[String]) -> ExitCode {
     match result {
         Ok(frames) => {
             eprintln!("ivtc-cli: {frames} フレームを処理しました");
+            ExitCode::SUCCESS
+        }
+        Err(message) => {
+            eprintln!("ivtc-cli: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn create(path: Option<&Path>) -> Result<Option<BufWriter<File>>, String> {
+    path.map(|path| {
+        File::create(path)
+            .map(BufWriter::new)
+            .map_err(|e| format!("{} を作成できません: {e}", path.display()))
+    })
+    .transpose()
+}
+
+fn execute(config: &args::RunConfig) -> Result<run::Summary, String> {
+    let mut trace = create(config.trace.as_deref())?;
+    let mut times = create(config.times.as_deref())?;
+
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut video = BufWriter::new(stdout.lock());
+    let summary = run::run(
+        stdin.lock(),
+        &mut video,
+        trace.as_mut().map(|w| w as &mut dyn Write),
+        times.as_mut().map(|w| w as &mut dyn Write),
+        config,
+    )?;
+
+    let flush_error = |e: io::Error| format!("出力に失敗しました: {e}");
+    video.flush().map_err(flush_error)?;
+    if let Some(mut trace) = trace {
+        trace.flush().map_err(flush_error)?;
+    }
+    if let Some(mut times) = times {
+        times.flush().map_err(flush_error)?;
+    }
+    Ok(summary)
+}
+
+fn run_ivtc(args: &[String]) -> ExitCode {
+    let config = match args::parse_run(args) {
+        Ok(config) => config,
+        Err(message) => {
+            eprintln!("ivtc-cli: {message}\n\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+
+    match execute(&config) {
+        Ok(run::Summary { input, output }) => {
+            eprintln!("ivtc-cli: {input} フレームを処理し、{output} フレームを出力しました");
             ExitCode::SUCCESS
         }
         Err(message) => {
