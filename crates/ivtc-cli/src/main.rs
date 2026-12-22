@@ -2,6 +2,7 @@ mod args;
 mod dump;
 mod input;
 mod run;
+mod score;
 
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
@@ -12,10 +13,13 @@ const USAGE: &str = "\
 使い方:
   ivtc-cli dump --width <幅> --height <高さ> --field-order <tff|bff> [--coring <0-255>]
   ivtc-cli run  --width <幅> --height <高さ> --field-order <tff|bff> [--trace <パス>] [--times <パス>]
+  ivtc-cli score --width <幅> --height <高さ> --trace <パス> [--same-threshold <値>] [--list <パス>]
 
 dump は標準入力から NV12 の raw フレームを読み、フレームごとの特徴量を CSV で標準出力へ書き出す。
 run は標準入力から NV12 の raw フレームを読み、IVTC 後の NV12 を標準出力へ書き出す。
 --trace は判定のトレース、--times は出力フレームの時刻 (100 ns 単位) の書き出し先。
+score は標準入力から 3:2 テレシネ前の 24p 映像を gray の raw フレームで読み、
+run のトレースを採点する。--list は問題があったフレームの CSV の書き出し先。
 
 例:
   ffmpeg -ss <開始> -t <長さ> -i in.ts -an -fps_mode passthrough -pix_fmt nv12 -f rawvideo - \\
@@ -28,6 +32,7 @@ fn main() -> ExitCode {
     match args.split_first() {
         Some((command, rest)) if command == "dump" => run_dump(rest),
         Some((command, rest)) if command == "run" => run_ivtc(rest),
+        Some((command, rest)) if command == "score" => run_score(rest),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -115,6 +120,66 @@ fn run_ivtc(args: &[String]) -> ExitCode {
             eprintln!("ivtc-cli: {input} フレームを処理し、{output} フレームを出力しました");
             ExitCode::SUCCESS
         }
+        Err(message) => {
+            eprintln!("ivtc-cli: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn score_trace(config: &args::ScoreConfig) -> Result<(), String> {
+    let trace = std::fs::read_to_string(&config.trace)
+        .map_err(|e| format!("{} を読み込めません: {e}", config.trace.display()))?;
+    let choices = score::parse_trace(&trace)?;
+    let sources = score::read_sources(
+        io::stdin().lock(),
+        config.width,
+        config.height,
+        config.threshold,
+    )
+    .map_err(|e| format!("入力の読み込みに失敗しました: {e}"))?;
+    let report = score::score(&sources.pictures, &choices)?;
+
+    if let Some(path) = config.list.as_deref() {
+        std::fs::write(path, report.list())
+            .map_err(|e| format!("{} に書き込めません: {e}", path.display()))?;
+    }
+
+    println!(
+        "frames={} max_frames={}",
+        choices.len(),
+        score::telecined_frames(sources.pictures.len())
+    );
+    println!(
+        "sources={} pictures={}",
+        sources.pictures.len(),
+        sources.pictures.last().map_or(0, |p| p + 1)
+    );
+    println!(
+        "combed={} excess={} short={} lost={}",
+        report.combed(),
+        report.excess(),
+        report.short(),
+        report.lost()
+    );
+    println!(
+        "difference <1,<2,<4,<8,<16,>=16: {}",
+        sources.histogram.map(|n| n.to_string()).join(",")
+    );
+    Ok(())
+}
+
+fn run_score(args: &[String]) -> ExitCode {
+    let config = match args::parse_score(args) {
+        Ok(config) => config,
+        Err(message) => {
+            eprintln!("ivtc-cli: {message}\n\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+
+    match score_trace(&config) {
+        Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("ivtc-cli: {message}");
             ExitCode::FAILURE

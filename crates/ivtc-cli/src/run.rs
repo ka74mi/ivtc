@@ -189,6 +189,20 @@ mod tests {
     }
 
     #[test]
+    fn its_trace_can_be_scored() {
+        let frames = telecined(FieldOrder::TopFirst);
+        let trace = execute(&bytes(&frames), FieldOrder::TopFirst).2;
+        let choices = crate::score::parse_trace(&trace).unwrap();
+
+        assert_eq!(choices.len(), FRAMES);
+        assert!(choices.iter().any(|c| c.drop));
+        assert!(choices.iter().any(|c| c.previous));
+        let pictures: Vec<usize> = (0..FRAMES / 5 * 4).collect();
+        let report = crate::score::score(&pictures, &choices).unwrap();
+        assert_eq!(report.short(), 0, "{report:?}");
+    }
+
+    #[test]
     fn side_outputs_do_not_change_the_video() {
         let input = bytes(&telecined(FieldOrder::TopFirst));
         let mut video = Vec::new();
