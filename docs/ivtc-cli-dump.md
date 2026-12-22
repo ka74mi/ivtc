@@ -1,6 +1,6 @@
 ## ivtc-cli-dump
 
-`ivtc-cli dump` は、NV12 の raw フレームをフレームごとに解析し、縞量と差分の特徴量を CSV で出力する。IVTC の判定は行わない。実動画の特徴量を CSV にする解析用。判定の再現 (`docs/ivtc-device-check.md`) と、`tests/` の入力に使う。DMO の判定が使う列は `comb_c`、`comb_p`、`sad_frame` だけで、他の列は解析専用である。縞量は画面全体の値で、DMO が行うテロップとロゴの領域の除外 (`docs/ivtc-design-options.md`) は CSV から再現できない。
+`ivtc-cli dump` は、NV12 の raw フレームをフレームごとに解析し、縞量と差分の特徴量を CSV で出力する。IVTC の判定は行わない。実動画の特徴量を CSV にする解析用。`tests/` の入力に使う。判定の再現には `ivtc-cli run` を使う (`docs/ivtc-cli-run.md`)。DMO の判定が使う列は `comb_c`、`comb_p`、`sad_frame` だけで、他の列は解析専用である。縞量は画面全体の値で、DMO が行うテロップとロゴの領域の除外 (`docs/ivtc-design-options.md`) は CSV から再現できない。
 
 凡例: [確定] はコードとテストで確認済み、[仮説] は未検証の推測、[未確認] は未調査。
 
