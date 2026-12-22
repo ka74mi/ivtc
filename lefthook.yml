@@ -1,9 +1,9 @@
 pre-commit:
   jobs:
     - name: betterleaks
-      run: betterleaks git --staged --redact --verbose
+      run: git diff --cached --no-ext-diff -U0 | betterleaks stdin --git-diff --redact
 
 pre-applypatch:
   jobs:
     - name: betterleaks
-      run: betterleaks git --staged --redact --verbose
+      run: git diff --cached --no-ext-diff -U0 | betterleaks stdin --git-diff --redact

@@ -29,6 +29,7 @@ pub struct Ivtc {
     previous: Option<Vec<u8>>,
     retimer: Retimer<Held>,
     overlay: bool,
+    record: bool,
     history: VecDeque<Entry>,
     entries: Vec<Entry>,
 }
@@ -44,6 +45,7 @@ impl Ivtc {
             previous: None,
             retimer: Retimer::default(),
             overlay: false,
+            record: false,
             history: VecDeque::new(),
             entries: Vec::new(),
         }
@@ -56,6 +58,11 @@ impl Ivtc {
 
     pub fn with_overlay(mut self, overlay: bool) -> Self {
         self.overlay = overlay;
+        self
+    }
+
+    pub fn with_record(mut self, record: bool) -> Self {
+        self.record = record;
         self
     }
 
@@ -120,7 +127,7 @@ impl Ivtc {
                 self.previous.as_deref(),
                 &data,
             );
-            if self.overlay {
+            if self.records() {
                 output_comb = comb_current_zoned(
                     &self.layout,
                     COMB_CORING,
@@ -138,7 +145,7 @@ impl Ivtc {
             };
             self.retimer.keep(held, meta).into_iter().collect()
         };
-        if self.overlay {
+        if self.records() {
             let entry = Entry {
                 trace,
                 time: meta.time,
@@ -149,6 +156,10 @@ impl Ivtc {
         }
         self.release(released, out);
         self.previous = Some(data);
+    }
+
+    fn records(&self) -> bool {
+        self.record || self.overlay
     }
 
     fn release(&self, released: Vec<(Held, SampleMeta)>, out: &mut Vec<Picture>) {

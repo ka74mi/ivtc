@@ -1,4 +1,5 @@
 use ivtc_core::features::FieldOrder;
+use ivtc_core::harness;
 use ivtc_core::ivtc::{Ivtc, Picture};
 use ivtc_core::nv12::Nv12Layout;
 use ivtc_core::overlay::panel_rect;
@@ -149,4 +150,40 @@ fn the_overlay_changes_neither_the_times_nor_the_picture_outside_the_panel() {
         );
     }
     assert!(plain.iter().zip(&shown).all(|(a, b)| a.data != b.data));
+}
+
+#[test]
+fn recording_without_overlay_logs_the_same_lines_and_leaves_pictures_clean() {
+    let layout = Nv12Layout::packed(1440, 1080).unwrap();
+    assert!(panel_rect(&layout).is_some());
+    let script = [Segment {
+        cadence: Cadence::ThreeTwo { phase: 0 },
+        motion: Motion::Pan { speed: 4 },
+        scene: 0,
+        start: 0,
+        frames: 12,
+    }];
+    let frames = generate(&layout, FieldOrder::TopFirst, &script).unwrap();
+    let execute = |record: bool, overlay: bool| {
+        let mut ivtc = Ivtc::new(layout, FieldOrder::TopFirst)
+            .with_record(record)
+            .with_overlay(overlay);
+        let mut pictures = Vec::new();
+        for (index, frame) in frames.iter().enumerate() {
+            let pushed = ivtc.push(frame.data.clone(), harness::meta(index));
+            pictures.extend(pushed.unwrap());
+        }
+        pictures.extend(ivtc.finish());
+        (pictures, ivtc.take_log())
+    };
+
+    let (plain, silent) = execute(false, false);
+    let (recorded, log) = execute(true, false);
+    let (drawn, drawn_log) = execute(false, true);
+
+    assert!(silent.is_empty());
+    assert_eq!(log.len(), frames.len());
+    assert_eq!(log, drawn_log);
+    assert!(recorded == plain);
+    assert!(drawn != plain);
 }

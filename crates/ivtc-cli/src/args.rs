@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use ivtc_core::features::FieldOrder;
 use ivtc_core::nv12::Nv12Layout;
 
@@ -16,11 +18,21 @@ fn parse_number<T: std::str::FromStr>(name: &str, value: &str) -> Result<T, Stri
         .map_err(|_| format!("{name} の値が不正です: {value}"))
 }
 
-pub fn parse(args: &[String]) -> Result<Config, String> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunConfig {
+    pub layout: Nv12Layout,
+    pub order: FieldOrder,
+    pub trace: Option<PathBuf>,
+    pub times: Option<PathBuf>,
+}
+
+fn parse_input(
+    args: &[String],
+    mut extra: impl FnMut(&str, &str) -> Result<bool, String>,
+) -> Result<(Nv12Layout, FieldOrder), String> {
     let mut width = None;
     let mut height = None;
     let mut order = None;
-    let mut coring = DEFAULT_CORING;
 
     let mut iter = args.iter();
     while let Some(name) = iter.next() {
@@ -37,8 +49,11 @@ pub fn parse(args: &[String]) -> Result<Config, String> {
                     _ => return Err(format!("{name} は tff か bff を指定してください: {value}")),
                 });
             }
-            "--coring" => coring = parse_number::<u8>(name, value)?,
-            _ => return Err(format!("不明なオプションです: {name}")),
+            _ => {
+                if !extra(name, value)? {
+                    return Err(format!("不明なオプションです: {name}"));
+                }
+            }
         }
     }
 
@@ -48,10 +63,43 @@ pub fn parse(args: &[String]) -> Result<Config, String> {
     let layout = Nv12Layout::packed(width, height)
         .map_err(|e| format!("画像サイズが不正です ({width}x{height}): {e:?}"))?;
 
+    Ok((layout, order))
+}
+
+pub fn parse(args: &[String]) -> Result<Config, String> {
+    let mut coring = DEFAULT_CORING;
+    let (layout, order) = parse_input(args, |name, value| {
+        if name != "--coring" {
+            return Ok(false);
+        }
+        coring = parse_number::<u8>(name, value)?;
+        Ok(true)
+    })?;
+
     Ok(Config {
         layout,
         order,
         coring,
+    })
+}
+
+pub fn parse_run(args: &[String]) -> Result<RunConfig, String> {
+    let mut trace = None;
+    let mut times = None;
+    let (layout, order) = parse_input(args, |name, value| {
+        match name {
+            "--trace" => trace = Some(PathBuf::from(value)),
+            "--times" => times = Some(PathBuf::from(value)),
+            _ => return Ok(false),
+        }
+        Ok(true)
+    })?;
+
+    Ok(RunConfig {
+        layout,
+        order,
+        trace,
+        times,
     })
 }
 
@@ -137,5 +185,38 @@ mod tests {
             ]))
             .is_err()
         );
+    }
+
+    #[test]
+    fn parses_run_with_and_without_side_outputs() {
+        let base = [
+            "--width",
+            "1440",
+            "--height",
+            "1080",
+            "--field-order",
+            "bff",
+        ];
+        let plain = parse_run(&args(&base)).unwrap();
+        assert_eq!(plain.order, FieldOrder::BottomFirst);
+        assert_eq!(plain.layout, Nv12Layout::packed(1440, 1080).unwrap());
+        assert_eq!((plain.trace, plain.times), (None, None));
+
+        let mut full = base.to_vec();
+        full.extend(["--trace", "a.log", "--times", "b.csv"]);
+        let full = parse_run(&args(&full)).unwrap();
+        assert_eq!(full.trace, Some(PathBuf::from("a.log")));
+        assert_eq!(full.times, Some(PathBuf::from("b.csv")));
+    }
+
+    #[test]
+    fn rejects_options_of_the_other_subcommand() {
+        let mut run = vec!["--width", "8", "--height", "8", "--field-order", "tff"];
+        run.extend(["--coring", "4"]);
+        assert!(parse_run(&args(&run)).is_err());
+
+        let mut dump = vec!["--width", "8", "--height", "8", "--field-order", "tff"];
+        dump.extend(["--trace", "a.log"]);
+        assert!(parse(&args(&dump)).is_err());
     }
 }
