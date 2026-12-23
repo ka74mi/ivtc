@@ -24,6 +24,7 @@ fn parse_number<T: std::str::FromStr>(name: &str, value: &str) -> Result<T, Stri
 pub struct RunConfig {
     pub layout: Nv12Layout,
     pub order: FieldOrder,
+    pub zones: bool,
     pub trace: Option<PathBuf>,
     pub times: Option<PathBuf>,
 }
@@ -135,10 +136,18 @@ pub fn parse(args: &[String]) -> Result<Config, String> {
 pub fn parse_run(args: &[String]) -> Result<RunConfig, String> {
     let mut trace = None;
     let mut times = None;
+    let mut zones = true;
     let (layout, order) = parse_input(args, |name, value| {
         match name {
             "--trace" => trace = Some(PathBuf::from(value)),
             "--times" => times = Some(PathBuf::from(value)),
+            "--zones" => {
+                zones = match value {
+                    "on" => true,
+                    "off" => false,
+                    _ => return Err(format!("{name} は on か off を指定してください: {value}")),
+                };
+            }
             _ => return Ok(false),
         }
         Ok(true)
@@ -147,6 +156,7 @@ pub fn parse_run(args: &[String]) -> Result<RunConfig, String> {
     Ok(RunConfig {
         layout,
         order,
+        zones,
         trace,
         times,
     })
@@ -256,6 +266,17 @@ mod tests {
         let full = parse_run(&args(&full)).unwrap();
         assert_eq!(full.trace, Some(PathBuf::from("a.log")));
         assert_eq!(full.times, Some(PathBuf::from("b.csv")));
+    }
+
+    #[test]
+    fn zones_are_on_unless_turned_off() {
+        let base = ["--width", "8", "--height", "8", "--field-order", "tff"];
+        assert!(parse_run(&args(&base)).unwrap().zones);
+        for (value, expected) in [("on", Some(true)), ("off", Some(false)), ("0", None)] {
+            let mut list = base.to_vec();
+            list.extend(["--zones", value]);
+            assert_eq!(parse_run(&args(&list)).ok().map(|c| c.zones), expected);
+        }
     }
 
     #[test]

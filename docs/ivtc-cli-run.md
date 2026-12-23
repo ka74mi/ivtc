@@ -12,6 +12,7 @@ ffmpeg -i .\in.ts -an -fps_mode passthrough -pix_fmt nv12 -f rawvideo - | .\ivtc
 
 - 標準出力は、幅 x 高さの NV12 の raw フレームを出力順に並べたものである。デバッグ表示は描かない。1440x1080 では 1 フレームが約 2.3 MB になる。
 - `--trace` は判定のトレースを書き出す。項目は `docs/ivtc-device-check.md` の「表示の内容」を参照する。
+- `--zones off` は、テロップとロゴの領域を判定から除外しない。除外の影響を調べるためのもので、既定は `on` である。
 - `--times` は出力フレームごとの時刻と長さを 100 ns 単位の CSV で書き出す。raw の映像には時刻が含まれない。
 
 ## 限界
