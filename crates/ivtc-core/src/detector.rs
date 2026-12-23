@@ -30,7 +30,7 @@ const LOCK_MARGIN: f64 = 4.0;
 
 pub const ZONE_HOLD_FRAMES: usize = 15;
 
-const TWO_TWO_COUNT: usize = 8;
+const TWO_TWO_COUNT: usize = 12;
 const MIN_DROP_GAP: usize = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,7 +69,8 @@ pub struct FrameTrace {
 }
 
 struct Pending {
-    weave: Option<Weave>,
+    by_max: Option<Weave>,
+    by_mean: Option<Weave>,
     trace: FrameTrace,
     lock: Option<Option<usize>>,
 }
@@ -104,36 +105,30 @@ fn difference(c: f64, p: f64) -> f64 {
     if c + p == 0.0 { 0.0 } else { (c - p) / (c + p) }
 }
 
-fn relative(c: CombScore, p: CombScore) -> Option<Comb> {
-    [
-        (difference(c.max_block, p.max_block), MAX_MARGIN),
-        (difference(c.mean, p.mean), MEAN_MARGIN),
-    ]
-    .into_iter()
-    .find_map(|(d, margin)| {
-        if d > margin {
-            Some(Comb::Current)
-        } else if d < -margin {
-            Some(Comb::Previous)
-        } else {
-            None
-        }
-    })
+/// 最大ブロックの縞量の差で、縞のある側を返す。差が余白以下なら決めない。
+fn larger_block(c: CombScore, p: CombScore) -> Option<Comb> {
+    let d = difference(c.max_block, p.max_block);
+    if d > MAX_MARGIN {
+        Some(Comb::Current)
+    } else if d < -MAX_MARGIN {
+        Some(Comb::Previous)
+    } else {
+        None
+    }
 }
 
-fn evidence(f: &DetectionFeatures) -> Option<Weave> {
-    let p = f.comb_p?;
-    let max = difference(f.comb_c.max_block, p.max_block);
-    if max > MAX_MARGIN {
-        return Some(Weave::Previous);
+fn opposite(comb: Comb) -> Weave {
+    match comb {
+        Comb::Current => Weave::Previous,
+        Comb::Previous => Weave::Current,
     }
-    if max < -MAX_MARGIN {
-        return Some(Weave::Current);
-    }
-    let mean = difference(f.comb_c.mean, p.mean);
-    if mean > MEAN_MARGIN {
+}
+
+fn weave_by_mean(c: CombScore, p: CombScore) -> Option<Weave> {
+    let d = difference(c.mean, p.mean);
+    if d > MEAN_MARGIN {
         Some(Weave::Previous)
-    } else if mean < -MEAN_MARGIN {
+    } else if d < -MEAN_MARGIN {
         Some(Weave::Current)
     } else {
         None
@@ -227,7 +222,13 @@ impl Detector {
             ..FrameTrace::default()
         };
         self.pending.push_back(Pending {
-            weave: evidence(features),
+            by_max: features
+                .comb_p
+                .and_then(|p| larger_block(features.comb_c, p))
+                .map(opposite),
+            by_mean: features
+                .comb_p
+                .and_then(|p| weave_by_mean(features.comb_c, p)),
             trace,
             lock: None,
         });
@@ -343,7 +344,7 @@ impl Detector {
         let kind = f
             .comb_p
             .filter(|p| !scene_change && f.comb_c.max_block.max(p.max_block) >= COMB_THRESHOLD)
-            .and_then(|p| relative(f.comb_c, p));
+            .and_then(|p| larger_block(f.comb_c, p));
 
         if scene_change || kind == Some(Comb::Current) {
             self.run_start = if scene_change { index } else { index + 1 };
@@ -401,13 +402,15 @@ impl Detector {
         if drop {
             self.last_drop = Some(trace.index);
         }
+        // mean は動きの小さい絵で偏ることがあるため、位相があれば位置を先に使う。
+        let by_comparison = frame.by_max.or(frame.by_mean.filter(|_| phase.is_none()));
         let decision = Decision {
-            weave: frame.weave.unwrap_or_else(|| predicted_weave(phase)),
+            weave: by_comparison.unwrap_or_else(|| predicted_weave(phase)),
             drop,
             phase,
         };
         trace.used = lock;
-        trace.weave_by_lock = frame.weave.is_none();
+        trace.weave_by_lock = by_comparison.is_none();
         trace.decision = decision;
         Some((decision, trace))
     }
