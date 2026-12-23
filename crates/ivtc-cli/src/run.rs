@@ -1,5 +1,6 @@
 use std::io::{self, Read, Write};
 
+use ivtc_core::features::Zones;
 use ivtc_core::ivtc::{Ivtc, Picture};
 use ivtc_core::passthrough::SampleMeta;
 
@@ -75,6 +76,9 @@ pub fn run<'a, R: Read>(
     }
 
     let mut ivtc = Ivtc::new(config.layout, config.order).with_record(trace.is_some());
+    if !config.zones {
+        ivtc = ivtc.with_zones(Zones::none());
+    }
     if let Some(times) = times.as_mut() {
         writeln!(times, "{TIMES_HEADER}").map_err(write_error)?;
     }
@@ -114,7 +118,7 @@ mod tests {
     use ivtc_core::harness;
     use ivtc_core::nv12::Nv12Layout;
     use ivtc_core::overlay::log_line;
-    use ivtc_core::synth::{Cadence, Motion, Segment, SynthFrame, generate};
+    use ivtc_core::synth::{Cadence, Motion, Segment, SynthFrame, generate, overlay_30i};
 
     const FRAMES: usize = 60;
 
@@ -122,6 +126,7 @@ mod tests {
         RunConfig {
             layout: Nv12Layout::packed(96, 64).unwrap(),
             order,
+            zones: true,
             trace: None,
             times: None,
         }
@@ -186,6 +191,40 @@ mod tests {
             assert_eq!(summary.output, clean.pictures.len() as u64);
             assert!(summary.output < summary.input);
         }
+    }
+
+    #[test]
+    fn turning_zones_off_stops_the_exclusion() {
+        let order = FieldOrder::TopFirst;
+        let mut frames = telecined(order);
+        for (index, frame) in frames.iter_mut().enumerate() {
+            let layout = config(order).layout;
+            overlay_30i(&layout, order, &mut frame.data, (0, 32, 96, 32), index);
+        }
+        let input = bytes(&frames);
+        let excluded = |zones: bool| {
+            let mut trace = Vec::new();
+            let config = RunConfig {
+                zones,
+                ..config(order)
+            };
+            run(
+                input.as_slice(),
+                &mut Vec::new(),
+                Some(&mut trace),
+                None,
+                &config,
+            )
+            .unwrap();
+            String::from_utf8(trace)
+                .unwrap()
+                .lines()
+                .filter(|line| !line.contains(" tl=0 "))
+                .count()
+        };
+
+        assert!(excluded(true) > 0);
+        assert_eq!(excluded(false), 0);
     }
 
     #[test]

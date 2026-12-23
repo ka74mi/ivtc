@@ -12,12 +12,13 @@ use std::process::ExitCode;
 const USAGE: &str = "\
 使い方:
   ivtc-cli dump --width <幅> --height <高さ> --field-order <tff|bff> [--coring <0-255>]
-  ivtc-cli run  --width <幅> --height <高さ> --field-order <tff|bff> [--trace <パス>] [--times <パス>]
+  ivtc-cli run  --width <幅> --height <高さ> --field-order <tff|bff> [--trace <パス>] [--times <パス>] [--zones on|off]
   ivtc-cli score --width <幅> --height <高さ> --trace <パス> [--same-threshold <値>] [--list <パス>]
 
 dump は標準入力から NV12 の raw フレームを読み、フレームごとの特徴量を CSV で標準出力へ書き出す。
 run は標準入力から NV12 の raw フレームを読み、IVTC 後の NV12 を標準出力へ書き出す。
 --trace は判定のトレース、--times は出力フレームの時刻 (100 ns 単位) の書き出し先。
+--zones off は、テロップとロゴの領域を判定から除外しない (解析用。既定は on)。
 score は標準入力から 3:2 テレシネ前の 24p 映像を gray の raw フレームで読み、
 run のトレースを採点する。--list は問題があったフレームの CSV の書き出し先。
 
