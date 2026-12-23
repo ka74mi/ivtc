@@ -4,7 +4,7 @@
 
 ## 使い方
 
-バイナリをパイプで渡すため、Windows では PowerShell 7.4 以上か `cmd` を使う。Windows PowerShell 5.1 はパイプのバイト列を変換する。
+バイナリをパイプで渡すため、Windows では PowerShell 7.4 以上を使う。Windows PowerShell 5.1 はパイプのバイト列を変換する。
 
 ```powershell
 ffmpeg -i .\in.ts -an -fps_mode passthrough -pix_fmt nv12 -f rawvideo - | .\ivtc-cli run --width 1440 --height 1080 --field-order tff --trace trace.log --times times.csv > out.nv12

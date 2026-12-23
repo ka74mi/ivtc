@@ -12,14 +12,14 @@ telecine=first_field=top:pattern=23,setfield=tff
 
 ## 使い方
 
-`score` には、テレシネ前の映像を、テレシネ後と同じサイズの gray の raw フレームで渡す。Windows では PowerShell 7.4 以上か `cmd` を使う。
+`score` には、テレシネ前の映像を、テレシネ後と同じサイズの gray の raw フレームで渡す。Windows では PowerShell 7.4 以上を使う。
 
 ```powershell
-cmd /c "ffmpeg -i telecined.ts -an -fps_mode passthrough -pix_fmt nv12 -f rawvideo - | ivtc-cli.exe run --width 1440 --height 1080 --field-order tff --trace trace.log > NUL"
-cmd /c "ffmpeg -i source_23976.mp4 -an -fps_mode passthrough -vf scale=1440:1080:flags=lanczos -pix_fmt gray -f rawvideo - | ivtc-cli.exe score --width 1440 --height 1080 --trace trace.log --list list.csv"
+ffmpeg -i telecined.ts -an -fps_mode passthrough -pix_fmt nv12 -f rawvideo - | ivtc-cli.exe run --width 1440 --height 1080 --field-order tff --trace trace.log > NUL
+ffmpeg -i source_23976.mp4 -an -fps_mode passthrough -vf scale=1440:1080:flags=lanczos -pix_fmt gray -f rawvideo - | ivtc-cli.exe score --width 1440 --height 1080 --trace trace.log --list list.csv
 ```
 
-映像が要らないときは、上のように `cmd` で `NUL` へ捨てる。PowerShell の `> $null` は、処理が極端に遅くなる。
+映像が要らないときは `NUL` へ捨てる。`> $null` は、処理が極端に遅くなる。
 
 ## 出力
 
