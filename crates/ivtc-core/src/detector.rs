@@ -261,7 +261,6 @@ impl Detector {
         scene_change: bool,
     ) -> ([bool; 2], [bool; 2]) {
         let active = |until: &[Option<usize>; 2]| until.map(|u| u.is_some_and(|u| u >= index));
-        let before = active(&self.zone_until);
         let mut hit = [false; 2];
         if let Some(p) = f.comb_p.filter(|_| !scene_change) {
             for (hit, zone) in hit.iter_mut().zip([TELOP, LOGO]) {
@@ -275,10 +274,6 @@ impl Detector {
             }
         }
         let now = active(&self.zone_until);
-        if now.iter().zip(before).any(|(&now, before)| now && !before) {
-            self.floor_c.clear();
-            self.floor_p.clear();
-        }
         (now, hit)
     }
 
