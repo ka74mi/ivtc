@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
 use crate::decision::{CADENCE_PERIOD, Decision, Weave};
-use crate::features::{CombScore, DetectionFeatures, LOGO, TELOP, ZonedFeatures};
+use crate::features::{CombScore, DetectionFeatures, TELOP, ZonedFeatures};
 
 pub const LOOKAHEAD: usize = 31;
 pub const COMB_CORING: u8 = 4;
@@ -29,6 +29,8 @@ pub(crate) const SCORE_CAP: f64 = 16.0;
 const LOCK_MARGIN: f64 = 4.0;
 
 pub const ZONE_HOLD_FRAMES: usize = 15;
+/// 左上のロゴの領域は常に判定から外す。29.97p のロゴは p だけに縞が出て、位相の証拠と区別できないためである。
+pub(crate) const EXCLUDE_LOGO: bool = true;
 
 const TWO_TWO_COUNT: usize = 12;
 const MIN_DROP_GAP: usize = 4;
@@ -60,8 +62,6 @@ pub struct FrameTrace {
     pub lock_breaks: usize,
     pub telop_excluded: bool,
     pub telop_evidence: bool,
-    pub logo_excluded: bool,
-    pub logo_evidence: bool,
     pub two_two: bool,
     pub used: Option<usize>,
     pub weave_by_lock: bool,
@@ -98,7 +98,7 @@ pub struct Detector {
     last_drop: Option<usize>,
     lock_breaks: usize,
     last_scene_change: Option<usize>,
-    zone_until: [Option<usize>; 2],
+    zone_until: Option<usize>,
 }
 
 fn difference(c: f64, p: f64) -> f64 {
@@ -174,8 +174,8 @@ impl Detector {
         self.next_index += 1;
 
         let scene_change = self.scene_change(zoned.sad_frame);
-        let (excluded, hit) = self.update_zones(index, &zoned, scene_change);
-        let features = zoned.combine(excluded[0], excluded[1]);
+        let (excluded, hit) = self.update_telop_zone(index, &zoned, scene_change);
+        let features = zoned.combine(excluded, EXCLUDE_LOGO);
         let features = &features;
         let mut clustered = false;
         if scene_change {
@@ -215,10 +215,8 @@ impl Detector {
             kind: None,
             lock_break,
             lock_breaks: self.lock_breaks,
-            telop_excluded: excluded[0],
-            telop_evidence: hit[0],
-            logo_excluded: excluded[1],
-            logo_evidence: hit[1],
+            telop_excluded: excluded,
+            telop_evidence: hit,
             ..FrameTrace::default()
         };
         self.pending.push_back(Pending {
@@ -254,27 +252,19 @@ impl Detector {
         sad.is_some_and(|s| s >= SC_MIN_SAD && s >= SC_RATIO * (base + 1.0))
     }
 
-    fn update_zones(
+    fn update_telop_zone(
         &mut self,
         index: usize,
         f: &ZonedFeatures,
         scene_change: bool,
-    ) -> ([bool; 2], [bool; 2]) {
-        let active = |until: &[Option<usize>; 2]| until.map(|u| u.is_some_and(|u| u >= index));
-        let mut hit = [false; 2];
-        if let Some(p) = f.comb_p.filter(|_| !scene_change) {
-            for (hit, zone) in hit.iter_mut().zip([TELOP, LOGO]) {
-                *hit = f.comb_c.max_block(zone) >= COMB_THRESHOLD
-                    && p.max_block(zone) >= COMB_THRESHOLD;
-            }
+    ) -> (bool, bool) {
+        let hit = f.comb_p.filter(|_| !scene_change).is_some_and(|p| {
+            f.comb_c.max_block(TELOP) >= COMB_THRESHOLD && p.max_block(TELOP) >= COMB_THRESHOLD
+        });
+        if hit {
+            self.zone_until = Some(index + ZONE_HOLD_FRAMES);
         }
-        for (until, &hit) in self.zone_until.iter_mut().zip(&hit) {
-            if hit {
-                *until = Some(index + ZONE_HOLD_FRAMES);
-            }
-        }
-        let now = active(&self.zone_until);
-        (now, hit)
+        (self.zone_until.is_some_and(|until| until >= index), hit)
     }
 
     fn comb_event(&mut self, f: &DetectionFeatures) -> (Option<f64>, Option<Comb>) {

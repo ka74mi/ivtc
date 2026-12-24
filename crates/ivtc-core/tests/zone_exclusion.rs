@@ -42,7 +42,6 @@ fn both_candidates_high_in_a_zone_exclude_it_from_the_same_frame() {
     assert!(!traces[4].telop_excluded);
     assert!(traces[5].telop_excluded);
     assert!(traces[5].comb_c < 0.01);
-    assert!(traces.iter().all(|t| !t.logo_excluded));
 }
 
 #[test]
@@ -56,12 +55,11 @@ fn only_the_frames_with_evidence_are_marked_as_evidence() {
 
 #[test]
 fn the_exclusion_lasts_the_hold_after_the_last_evidence() {
-    let both = frame(comb(0.0, 0.0, 1.0), comb(0.0, 0.0, 1.0), QUIET_SAD);
+    let both = frame(comb(0.0, 1.0, 0.0), comb(0.0, 1.0, 0.0), QUIET_SAD);
     let traces = trace(sequence(5, both, 40));
     let last = 5 + ZONE_HOLD_FRAMES;
-    assert!(traces[5..=last].iter().all(|t| t.logo_excluded));
-    assert!(!traces[last + 1].logo_excluded);
-    assert!(traces.iter().all(|t| !t.telop_excluded));
+    assert!(traces[5..=last].iter().all(|t| t.telop_excluded));
+    assert!(!traces[last + 1].telop_excluded);
 }
 
 #[test]
@@ -80,7 +78,7 @@ fn evidence_inside_the_hold_extends_it() {
 fn one_sided_combing_in_a_zone_is_a_cadence_signal_not_evidence() {
     let one_sided = frame(comb(0.0, 1.0, 1.0), comb(0.0, 0.0, 0.0), QUIET_SAD);
     let traces = trace(sequence(5, one_sided, 20));
-    assert!(traces.iter().all(|t| !t.telop_excluded && !t.logo_excluded));
+    assert!(traces.iter().all(|t| !t.telop_excluded));
 }
 
 #[test]
@@ -88,7 +86,7 @@ fn a_scene_change_frame_is_not_evidence() {
     let mixed = frame(comb(0.0, 1.0, 1.0), comb(0.0, 1.0, 1.0), 80.0);
     let traces = trace(sequence(10, mixed, 20));
     assert!(traces[10].scene_change);
-    assert!(traces.iter().all(|t| !t.telop_excluded && !t.logo_excluded));
+    assert!(traces.iter().all(|t| !t.telop_excluded));
 }
 
 #[test]
@@ -100,15 +98,12 @@ fn the_rest_of_the_picture_is_still_judged_while_a_zone_is_excluded() {
     assert_eq!(traces[5].comb_p, Some(0.0));
 }
 
+/// 静かな背景の 29.97p のロゴは、左上の p だけに縞が出る。2:2 と同じ形である。
 #[test]
-fn the_logo_zone_reports_its_own_evidence() {
-    let both = frame(comb(0.0, 0.0, 1.0), comb(0.0, 0.0, 1.0), QUIET_SAD);
-    let traces = trace(sequence(5, both, 20));
-    assert!(traces[5].logo_evidence && traces[5].logo_excluded);
-    assert!(traces[6].logo_excluded && !traces[6].logo_evidence);
-    assert!(
-        traces
-            .iter()
-            .all(|t| !t.telop_evidence && !t.telop_excluded)
-    );
+fn a_progressive_logo_over_a_still_picture_is_not_two_two() {
+    let logo = frame(comb(0.0, 0.0, 0.0), comb(0.0, 0.0, 1.5), QUIET_SAD);
+
+    let traces = trace(vec![logo; 60]);
+
+    assert!(traces.iter().all(|t| !t.two_two && t.event.is_none()));
 }

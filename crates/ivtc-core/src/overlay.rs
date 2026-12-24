@@ -200,8 +200,6 @@ pub fn log_line(entry: &Entry) -> String {
         lock_breaks,
         telop_excluded,
         telop_evidence,
-        logo_excluded,
-        logo_evidence,
         two_two,
         used,
         weave_by_lock,
@@ -209,7 +207,7 @@ pub fn log_line(entry: &Entry) -> String {
     } = trace;
     let scores: Vec<String> = scores.iter().map(|s| format!("{s:.1}")).collect();
     format!(
-        "ivtc #{} t={} c={} p={} mc={} mp={} sad={} thr={} ev={} sc={} scc={} state={} used={} pos={} fit={} kind={} cb={} tl={} lg={} tt={} w={} wl={} drop={} out={} s={}",
+        "ivtc #{} t={} c={} p={} mc={} mp={} sad={} thr={} ev={} sc={} scc={} state={} used={} pos={} fit={} kind={} cb={} tl={} tt={} w={} wl={} drop={} out={} s={}",
         index,
         number(seconds(time), 3),
         number(Some(comb_c), 3),
@@ -228,7 +226,6 @@ pub fn log_line(entry: &Entry) -> String {
         side(kind),
         lock_breaks,
         u8::from(telop_excluded) + u8::from(telop_evidence),
-        u8::from(logo_excluded) + u8::from(logo_evidence),
         u8::from(two_two),
         weave_letter(weave),
         u8::from(weave_by_lock),
@@ -264,8 +261,6 @@ fn header(entry: &Entry) -> [String; 2] {
         lock_breaks,
         telop_excluded,
         telop_evidence: _,
-        logo_excluded,
-        logo_evidence: _,
         two_two,
         used: _,
         weave_by_lock: _,
@@ -285,7 +280,6 @@ fn header(entry: &Entry) -> [String; 2] {
         (scene_change, " SC"),
         (scene_change_clustered, " CL"),
         (telop_excluded, " TLP"),
-        (logo_excluded, " LOGO"),
         (two_two, " 2:2"),
     ] {
         if on {
@@ -345,7 +339,7 @@ pub fn draw(data: &mut [u8], layout: &Nv12Layout, history: &VecDeque<Entry>, cur
     }
     label(&mut cv, LOCK_Y, LOCK, 2, "LOCK");
     label(&mut cv, MARK_Y, ROW, 2, "SC/2:2");
-    label(&mut cv, ZONE_Y, ROW, 2, "TLP/LG");
+    label(&mut cv, ZONE_Y, ROW, 2, "TLP");
     label(&mut cv, WEAVE_Y, ROW, 2, "WEAVE");
     label(&mut cv, DROP_Y, ROW, 2, "DROP");
     label(&mut cv, OUT_Y, COMB, 2, "OUT");
@@ -381,8 +375,6 @@ pub fn draw(data: &mut [u8], layout: &Nv12Layout, history: &VecDeque<Entry>, cur
             lock_breaks: _,
             telop_excluded,
             telop_evidence,
-            logo_excluded,
-            logo_evidence,
             two_two,
             used: _,
             weave_by_lock,
@@ -456,20 +448,7 @@ pub fn draw(data: &mut [u8], layout: &Nv12Layout, history: &VecDeque<Entry>, cur
             (true, false) => LIME_DIM,
             (true, true) => LIME,
         };
-        cv.fill(
-            x,
-            y(ZONE_Y),
-            BAR,
-            ROW / 2,
-            zone(telop_excluded, telop_evidence),
-        );
-        cv.fill(
-            x,
-            y(ZONE_Y + ROW / 2),
-            BAR,
-            ROW / 2,
-            zone(logo_excluded, logo_evidence),
-        );
+        cv.fill(x, y(ZONE_Y), BAR, ROW, zone(telop_excluded, telop_evidence));
         let weave = match (weave, weave_by_lock) {
             (Weave::Current, false) => AMBER,
             (Weave::Current, true) => AMBER_DIM,
@@ -523,8 +502,6 @@ mod tests {
                 lock_breaks: index / 13,
                 telop_excluded: index.is_multiple_of(7),
                 telop_evidence: index.is_multiple_of(14),
-                logo_excluded: index.is_multiple_of(5),
-                logo_evidence: index.is_multiple_of(10),
                 two_two: index.is_multiple_of(11),
                 used: Some(2),
                 weave_by_lock: true,
@@ -590,13 +567,8 @@ mod tests {
             let x = px + PAD + LABEL + (index - first) * CELL + 1;
             drawn[(py + ZONE_Y + offset) * layout.stride as usize + x]
         };
-        let top = ROW / 4;
-        let bottom = ROW * 3 / 4;
-        let telop = [luma(42, top), luma(49, top), luma(43, top)];
-        let logo = [luma(40, bottom), luma(45, bottom), luma(41, bottom)];
-        for [evidence, hold, none] in [telop, logo] {
-            assert!(evidence > hold && hold > none, "{evidence} {hold} {none}");
-        }
+        let [evidence, hold, none] = [luma(42, ROW / 2), luma(49, ROW / 2), luma(43, ROW / 2)];
+        assert!(evidence > hold && hold > none, "{evidence} {hold} {none}");
     }
 
     #[test]

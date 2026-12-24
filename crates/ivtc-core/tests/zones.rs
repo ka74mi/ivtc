@@ -140,7 +140,6 @@ fn the_exclusion_starts_with_the_telop_and_ends_after_the_hold() {
     assert!(!flags[..60].iter().any(|&f| f));
     assert!(flags[61..160].iter().all(|&f| f));
     assert!(flags[160 + HOLD + 1..].iter().all(|&f| !f));
-    assert!(outcome.traces.iter().all(|t| !t.logo_excluded));
 }
 
 #[test]
@@ -272,38 +271,4 @@ fn the_output_comb_leaves_out_the_excluded_logo() {
         bare.iter()
             .any(|&(index, value)| (70..110).contains(&index) && value > 0.6)
     );
-}
-
-#[test]
-fn the_log_reports_the_logo_exclusion_separately() {
-    let layout = layout();
-    let mut ivtc = Ivtc::new(layout, ORDER)
-        .with_zones(zones())
-        .with_overlay(true);
-    for (index, frame) in generate(&layout, ORDER, &segment(pan()))
-        .unwrap()
-        .into_iter()
-        .enumerate()
-    {
-        let mut data = frame.data;
-        if (60..120).contains(&index) {
-            overlay_30i(&layout, ORDER, &mut data, LOGO, index);
-        }
-        let meta = SampleMeta {
-            time: Some(index as i64 * 333_667),
-            length: Some(333_667),
-            discontinuity: false,
-        };
-        ivtc.push(data, meta).unwrap();
-    }
-    ivtc.finish();
-    let log = ivtc.take_log();
-    let level = |index: usize, key: &str| -> u8 {
-        let rest = log[index].split(key).nth(1).unwrap();
-        rest[..1].parse().unwrap()
-    };
-    assert_eq!(level(10, " lg="), 0);
-    assert!((62..120).all(|index| level(index, " lg=") >= 1));
-    assert!((62..120).filter(|&index| level(index, " lg=") == 2).count() > 10);
-    assert!((0..log.len()).all(|index| level(index, " tl=") == 0));
 }

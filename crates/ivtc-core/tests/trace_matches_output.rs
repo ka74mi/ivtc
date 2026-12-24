@@ -80,7 +80,7 @@ fn check(layout: &Nv12Layout, order: FieldOrder, script: &[Segment]) -> Seen {
             &picture.data,
             &zones,
             t.telop_excluded,
-            t.logo_excluded,
+            true,
         )
         .unwrap()
         .max_block;
