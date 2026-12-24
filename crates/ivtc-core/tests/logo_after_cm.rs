@@ -1,4 +1,4 @@
-use ivtc_core::features::{LOGO, REST, TELOP, ZONES, Zone, ZonedComb, ZonedFeatures};
+use ivtc_core::features::{REST, TELOP, ZONES, Zone, ZonedComb, ZonedFeatures};
 use ivtc_core::harness::trace;
 
 const DATA: &str = include_str!("data_logo_after_cm.csv");
@@ -6,14 +6,10 @@ const FIRST_FRAME: usize = 60;
 /// 録画で除外が無いときに、新しい位相に切り直せたフレームは 159 である。
 const RELOCK_BY: usize = 175;
 
-fn comb(rest: f64, telop: bool, logo: bool) -> ZonedComb {
+fn comb(rest: f64, telop: bool) -> ZonedComb {
     let mut zones = [Zone::default(); ZONES];
     let evidence = |on: bool| if on { 1.0 } else { 0.0 };
-    for (zone, value) in [
-        (REST, rest),
-        (TELOP, evidence(telop)),
-        (LOGO, evidence(logo)),
-    ] {
+    for (zone, value) in [(REST, rest), (TELOP, evidence(telop))] {
         zones[zone] = Zone {
             sum: value * 10.0,
             area: 100.0,
@@ -30,8 +26,8 @@ fn recording() -> Vec<ZonedFeatures> {
         .map(|line| {
             let v: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
             ZonedFeatures {
-                comb_c: comb(v[0], v[3] > 0.0, v[4] > 0.0),
-                comb_p: Some(comb(v[1], v[3] > 0.0, v[4] > 0.0)),
+                comb_c: comb(v[0], v[3] > 0.0),
+                comb_p: Some(comb(v[1], v[3] > 0.0)),
                 sad_frame: Some(v[2]),
             }
         })

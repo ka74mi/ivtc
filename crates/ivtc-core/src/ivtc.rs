@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 
 use crate::compose::compose;
 use crate::decision::Decision;
-use crate::detector::{COMB_CORING, Detector, FrameTrace};
+use crate::detector::{COMB_CORING, Detector, EXCLUDE_LOGO, FrameTrace};
 use crate::features::{FeatureError, FieldOrder, Zones, analyze_detection, comb_current_zoned};
 use crate::nv12::Nv12Layout;
 use crate::overlay::{Entry, draw, log_line, remember};
@@ -134,7 +134,7 @@ impl Ivtc {
                     &picture,
                     &self.zones,
                     trace.telop_excluded,
-                    trace.logo_excluded,
+                    EXCLUDE_LOGO,
                 )
                 .ok()
                 .map(|c| c.max_block);
