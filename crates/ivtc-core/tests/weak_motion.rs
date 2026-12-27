@@ -1,4 +1,4 @@
-//! max の縞量で決まらず、mean の縞量だけが偏るフレームの判定。
+//! max の縞量で決まらず、mean の縞量に差があるフレームの判定。
 use ivtc_core::decision::{Decision, Weave};
 use ivtc_core::detector::{Detector, FrameTrace};
 use ivtc_core::features::{CombScore, DetectionFeatures};
@@ -33,6 +33,25 @@ fn biased(index: usize) -> DetectionFeatures {
 /// どのフレームも c に縞がない 2:2。
 fn progressive(index: usize) -> DetectionFeatures {
     features(index, (0.3, 0.01), (1.6, 0.05))
+}
+
+/// c に縞があるフレームでも p の max が高く、max では差が出ない 3:2。
+fn saturated(index: usize) -> DetectionFeatures {
+    let (c, p) = match index % 5 {
+        2 | 3 => ((2.0, 0.70), (1.8, 0.12)),
+        0 | 1 => ((0.9, 0.06), (2.0, 1.00)),
+        _ => ((1.0, 0.05), (1.1, 0.06)),
+    };
+    features(index, c, p)
+}
+
+/// 6 枚に 1 枚だけ max で決まらず、mean は c の側が大きい 2:2。
+fn mostly_progressive(index: usize, c_mean: f64) -> DetectionFeatures {
+    if index.is_multiple_of(6) {
+        features(index, (1.6, c_mean), (1.5, 1.0 - c_mean))
+    } else {
+        progressive(index)
+    }
 }
 
 fn run(frames: usize, at: impl Fn(usize) -> DetectionFeatures) -> Vec<(Decision, FrameTrace)> {
@@ -97,5 +116,29 @@ fn clear_evidence_still_moves_the_phase() {
         };
         assert_eq!(decision.weave, expected, "frame {i}");
         assert_eq!(decision.drop, (i + 2) % 5 == 2, "frame {i}");
+    }
+}
+
+#[test]
+fn saturated_combing_in_three_two_is_not_two_two() {
+    let decided = run(200, |i| {
+        if i < LOCKED {
+            clear(i, 0)
+        } else {
+            saturated(i)
+        }
+    });
+    for (i, (decision, trace)) in decided.iter().enumerate().skip(LOCKED) {
+        assert!(!trace.two_two, "frame {i}");
+        assert_eq!(decision.drop, i % 5 == 2, "frame {i}");
+    }
+}
+
+#[test]
+fn a_mean_beyond_the_margin_restarts_the_two_two_count() {
+    for (c_mean, expected) in [(0.54, true), (0.56, false)] {
+        let decided = run(120, |i| mostly_progressive(i, c_mean));
+        let found = decided.iter().any(|(_, t)| t.two_two);
+        assert_eq!(found, expected, "{c_mean}");
     }
 }
