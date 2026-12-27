@@ -135,6 +135,11 @@ fn weave_by_mean(c: CombScore, p: CombScore) -> Option<Weave> {
     }
 }
 
+fn two_two_kind(c: CombScore, p: CombScore) -> Option<Comb> {
+    larger_block(c, p)
+        .or_else(|| (weave_by_mean(c, p) == Some(Weave::Previous)).then_some(Comb::Current))
+}
+
 fn predicted_weave(position: Option<u8>) -> Weave {
     match position {
         Some(2 | 3) => Weave::Previous,
@@ -329,7 +334,7 @@ impl Detector {
         let kind = f
             .comb_p
             .filter(|p| !scene_change && f.comb_c.max_block.max(p.max_block) >= COMB_THRESHOLD)
-            .and_then(|p| larger_block(f.comb_c, p));
+            .and_then(|p| two_two_kind(f.comb_c, p));
 
         if scene_change || kind == Some(Comb::Current) {
             self.run_start = if scene_change { index } else { index + 1 };
